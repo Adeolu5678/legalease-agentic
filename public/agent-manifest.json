@@ -27,7 +27,7 @@
     "byok_router": "https://generativelanguage.googleapis.com/v1beta/openai"
   },
   "allowed_peers": [
-    "https://legalease-agentic.vercel.app",
+    "https://legalease-agentic.nuelbuilds.dev",
     "https://worldwideagenticweb.org",
     "https://agent-atlas-phi.vercel.app",
     "https://shutdown-clerk.pages.dev",

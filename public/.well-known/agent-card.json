@@ -1,7 +1,7 @@
 {
   "name": "LegalEase Agentic Web Node",
   "description": "Open Agentic Web MVP Profile 0.3 privacy-first contract risk analyzer, local PII redactor, redline negotiator, and conformance auditor.",
-  "url": "https://legalease-agentic.vercel.app",
+  "url": "https://legalease-agentic.nuelbuilds.dev",
   "version": "0.3.0",
   "capabilities": {
     "streaming": false,

@@ -43,12 +43,28 @@ export interface AgenticWebPanelProps {
   modelFactory?: ModelFactory;
 }
 
+type AgenticStepTab = 'ask' | 'peer' | 'network';
+
 interface ChatEntry {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   meta?: string;
   timestamp: string;
+  agentsRun?: string[];
+  turnTrace?: TraceEvent[];
+  verdict?: { label: string; tone: 'ok' | 'warn' | 'fail' };
+}
+
+interface PeerRunResult {
+  target: string;
+  text: string;
+  routerLocked: string;
+  ignoredPeerRouter?: string;
+  allowedKeys: string[];
+  strippedKeys: string[];
+  timestamp: string;
+  isError?: boolean;
 }
 
 interface ProbeCheck {
@@ -100,15 +116,9 @@ const PEER_PRESETS: PeerPreset[] = [
   },
   {
     id: 'openscout',
-    label: 'OpenScout Node',
+    label: 'OpenScout',
     url: 'https://openscout.nuelbuilds.dev/openscout_node',
     defaultQuery: 'Verify Open Agentic Web MVP 0.3 interoperability and compliance posture.'
-  },
-  {
-    id: 'wwaw',
-    label: 'World Wide Agentic Web',
-    url: 'https://worldwideagenticweb.org',
-    defaultQuery: 'Confirm Open Agentic Web discovery metadata and peer composition readiness.'
   },
   {
     id: 'agent_atlas',
@@ -123,6 +133,18 @@ const PEER_PRESETS: PeerPreset[] = [
     defaultQuery: 'Check Shutdown Clerk MVP 0.3 manifest and compliance status.'
   }
 ];
+
+const AGENT_LABELS: Record<string, string> = {
+  legal_concierge: 'Concierge',
+  pii_vault_guardian: 'PII Vault',
+  clause_risk_analyst: 'Risk Analyst',
+  redline_negotiator: 'Redline Negotiator',
+  spec_conformance_auditor: 'Site Auditor',
+  peer_compliance_verifier: 'Peer Verifier',
+  verifier_front: 'Peer Verifier'
+};
+
+const BLOCKED_LOCAL_KEYS = ['raw_pii_vault', 'ssn', 'aws_key'];
 
 const SAMPLE_MSA_PROMPT = [
   'Mask PII and analyze this Master Services Agreement for legal risks:',
@@ -145,6 +167,27 @@ function formatShortTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function humanizeAgent(id: string): string {
+  return AGENT_LABELS[id] || id.replace(/_/g, ' ');
+}
+
+function inferVerdict(content: string): { label: string; tone: 'ok' | 'warn' | 'fail' } {
+  const upper = content.toUpperCase();
+  if (upper.includes('NON-CONFORMING') || upper.includes('EXECUTION ERROR')) {
+    return { label: 'Needs Attention', tone: 'fail' };
+  }
+  if (upper.includes('HIGH') || upper.includes('CRITICAL') || upper.includes('UNLIMITED LIABILITY')) {
+    return { label: 'Risks Flagged', tone: 'warn' };
+  }
+  if (upper.includes('SAVED') && upper.includes('BRIEF')) {
+    return { label: 'Brief Saved', tone: 'ok' };
+  }
+  if (upper.includes('CONFORMING') || upper.includes('MVP 0.3') || upper.includes('PASS')) {
+    return { label: 'Verified', tone: 'ok' };
+  }
+  return { label: 'Completed Locally', tone: 'ok' };
 }
 
 function getPeerProbeUrl(rawTarget: string): string {
@@ -191,7 +234,114 @@ function extractSlyDiff(detail: Record<string, unknown>): { allowed: string[]; s
   };
 }
 
+function TraceEventCard({ ev }: { ev: TraceEvent }) {
+  const slyDiff = ev.kind === 'sly_data_boundary' ? extractSlyDiff(ev.detail) : null;
+
+  return (
+    <div className={`agentic-trace-item kind-${ev.kind}`}>
+      <div className="agentic-trace-top">
+        <span className={`agentic-trace-badge badge-${ev.kind}`}>{ev.kind}</span>
+        <time className="mono tabular">{formatShortTime(ev.timestamp)}</time>
+      </div>
+
+      {ev.kind === 'sly_data_boundary' && slyDiff && (
+        <div className="agentic-trace-body">
+          <div className="agentic-trace-line">
+            <span>
+              {String(ev.detail.direction || 'downstream')} &rarr;{' '}
+              <code>
+                {String(
+                  ev.detail.targetPeer ||
+                    ev.detail.targetAgent ||
+                    ev.detail.agent ||
+                    'boundary'
+                )}
+              </code>
+            </span>
+          </div>
+          <div className="agentic-key-pills">
+            {slyDiff.allowed.length > 0 ? (
+              slyDiff.allowed.map((k) => (
+                <span key={`allow-${k}`} className="sly-pill is-allowed">
+                  Allowed: {k}
+                </span>
+              ))
+            ) : (
+              <span className="sly-pill is-neutral">Allowed: none</span>
+            )}
+            {slyDiff.stripped.map((k) => (
+              <span key={`strip-${k}`} className="sly-pill is-stripped">
+                Stripped: {k}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {ev.kind === 'remote_call' && (
+        <div className="agentic-trace-body">
+          <div className="agentic-trace-line">
+            Peer <code>{String(ev.detail.network || '')}</code> at{' '}
+            <code>{String(ev.detail.peerOrigin || '')}</code>
+          </div>
+          <div className="agentic-key-pills">
+            <span className="sly-pill is-allowed">
+              Router Locked: {String(ev.detail.callerRouterUsed || '')}
+            </span>
+            {ev.detail.peerManifestDeclaredRouterIgnored ? (
+              <span className="sly-pill is-stripped">
+                Ignored Peer Router: {String(ev.detail.peerManifestDeclaredRouterIgnored)}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {ev.kind === 'tool' && (
+        <div className="agentic-trace-body">
+          <code>{String(ev.detail.caller || '')}</code> &rarr;{' '}
+          <code>{String(ev.detail.tool || '')}</code>
+        </div>
+      )}
+
+      {ev.kind === 'agent' && (
+        <div className="agentic-trace-body">
+          Agent <code>{String(ev.detail.agent || '')}</code> (depth {String(ev.detail.depth ?? 1)})
+        </div>
+      )}
+
+      {ev.kind === 'consent' && (
+        <div className="agentic-trace-body">
+          Consent for <code>{String(ev.detail.peerOrigin || '')}</code>:{' '}
+          <strong>{String(ev.detail.decision || '')}</strong>
+        </div>
+      )}
+
+      {ev.kind === 'compile' && (
+        <div className="agentic-trace-body">
+          Compiled <code>{String(ev.detail.network || '')}</code> (front:{' '}
+          <code>{String(ev.detail.frontMan || '')}</code>)
+        </div>
+      )}
+
+      {ev.kind === 'error' && (
+        <div className="agentic-trace-body is-error-text">
+          {String(ev.detail.message || ev.detail.stage || 'Error')}
+        </div>
+      )}
+
+      <details className="agentic-trace-raw">
+        <summary>Raw JSON</summary>
+        <pre className="mono">{JSON.stringify(ev.detail, null, 2)}</pre>
+      </details>
+    </div>
+  );
+}
+
 export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWebPanelProps) {
+  const [activeTab, setActiveTab] = useState<AgenticStepTab>('ask');
+  const [specDrawerOpen, setSpecDrawerOpen] = useState(false);
+
   const [bootState, setBootState] = useState<'loading' | 'valid' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
   const [networkName, setNetworkName] = useState('legalease_node');
@@ -203,16 +353,8 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
   const [registeredActionCount, setRegisteredActionCount] = useState(0);
   const [activeRouter, setActiveRouter] = useState<ActiveRouterSelection | null>(null);
 
-  const [messages, setMessages] = useState<ChatEntry[]>([
-    {
-      id: 'welcome-agentic',
-      role: 'assistant',
-      timestamp: new Date().toISOString(),
-      meta: 'legal_concierge · MVP 0.3 Ready',
-      content:
-        '### LegalEase Agentic Web Workbench\n\nI coordinate **4 local legal specialists** (`pii_vault_guardian`, `clause_risk_analyst`, `redline_negotiator`, `spec_conformance_auditor`) plus consented peer composition via `peer_compliance_verifier`.\n\n- Run a **1-click judge demo** below or paste any contract clause.\n- Sensitive secrets and PII are masked locally in-browser and stripped at every `sly_data` boundary.'
-    }
-  ]);
+  const [messages, setMessages] = useState<ChatEntry[]>([]);
+  const [expandedTraceIds, setExpandedTraceIds] = useState<Set<string>>(() => new Set());
   const [promptInput, setPromptInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
 
@@ -225,6 +367,7 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
   const [peerQueryInput, setPeerQueryInput] = useState<string>(PEER_PRESETS[0].defaultQuery);
   const [probeResult, setProbeResult] = useState<ProbeResult | null>(null);
   const [isProbing, setIsProbing] = useState(false);
+  const [peerRunResult, setPeerRunResult] = useState<PeerRunResult | null>(null);
 
   const [routerPresetId, setRouterPresetId] = useState<string>('mock');
   const [routerUrlInput, setRouterUrlInput] = useState<string>('browser://mock');
@@ -244,14 +387,38 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
   const lastPeerSlyKeysRef = useRef<string[]>([]);
   const pendingConsentRef = useRef<PendingConsentModal | null>(null);
   const pendingWriteRef = useRef<PendingWriteModal | null>(null);
+  const turnAgentsRef = useRef<string[]>([]);
+  const turnTraceRef = useRef<TraceEvent[]>([]);
+  const peerTraceRef = useRef<TraceEvent[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const specPopoverRef = useRef<HTMLDivElement | null>(null);
 
   pendingConsentRef.current = consentModal;
   pendingWriteRef.current = writeModal;
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (messages.length > 0) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
   }, [messages.length]);
+
+  useEffect(() => {
+    if (!specDrawerOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (specPopoverRef.current && !specPopoverRef.current.contains(event.target as Node)) {
+        setSpecDrawerOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSpecDrawerOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [specDrawerOpen]);
 
   useEffect(() => {
     const initialSetup = loadTabByokSetup();
@@ -270,6 +437,14 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     });
     siteActionsRef.current = siteActions;
 
+    const recordAgentHop = (agentId: string) => {
+      if (!agentId) return;
+      const normalized = agentId === 'verifier_front' ? 'peer_compliance_verifier' : agentId;
+      if (!turnAgentsRef.current.includes(normalized)) {
+        turnAgentsRef.current.push(normalized);
+      }
+    };
+
     const engine = new OpenAgenticEngine({
       originUrl: typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5173',
       routerOverride: initialSetup.router || 'browser://mock',
@@ -279,11 +454,14 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
       onTrace: (ev) => {
         if (cancelled) return;
         setTraceEvents((prev) => [ev, ...prev].slice(0, 80));
+        turnTraceRef.current.push(ev);
+        peerTraceRef.current.push(ev);
 
         if (ev.kind === 'agent') {
           const agent = String(ev.detail.agent || '');
           const net = String(ev.detail.network || '');
           if (agent) {
+            recordAgentHop(agent);
             setActiveNodes((prev) => {
               const next = new Set(prev);
               next.add(agent);
@@ -296,11 +474,15 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
         } else if (ev.kind === 'tool') {
           const caller = String(ev.detail.caller || '');
           const tool = String(ev.detail.tool || '');
+          if (caller) recordAgentHop(caller);
+          if (tool && AGENT_LABELS[tool]) recordAgentHop(tool);
           if (caller && tool) {
             setActiveNodes((prev) => new Set([...prev, caller, tool]));
             setActiveEdges((prev) => new Set([...prev, `${caller}->${tool}`]));
           }
         } else if (ev.kind === 'remote_call') {
+          recordAgentHop('legal_concierge');
+          recordAgentHop('peer_compliance_verifier');
           setActiveNodes((prev) => new Set([...prev, 'legal_concierge', 'peer_compliance_verifier']));
           setActiveEdges((prev) => new Set([...prev, 'legal_concierge->peer_compliance_verifier']));
         }
@@ -414,6 +596,18 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     setBriefs(readComplianceBriefs());
   };
 
+  const toggleTurnTrace = (messageId: string) => {
+    setExpandedTraceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(messageId)) {
+        next.delete(messageId);
+      } else {
+        next.add(messageId);
+      }
+      return next;
+    });
+  };
+
   const runPrompt = async (text: string, label?: string) => {
     const trimmed = text.trim();
     const engine = engineRef.current;
@@ -422,12 +616,14 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     setIsBusy(true);
     setActiveNodes(new Set(['legal_concierge']));
     setActiveEdges(new Set());
+    turnAgentsRef.current = ['legal_concierge'];
+    turnTraceRef.current = [];
 
     const userMsg: ChatEntry = {
       id: `u_${Date.now().toString(36)}`,
       role: 'user',
       content: trimmed,
-      meta: label || 'User Prompt',
+      meta: label,
       timestamp: new Date().toISOString()
     };
     setMessages((prev) => [...prev, userMsg]);
@@ -444,14 +640,21 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
 
     try {
       const result = await engine.runTurn(trimmed, { slyData: sessionSlyData });
+      const answerText = result.text || 'Completed without textual output.';
+      const capturedAgents = [...turnAgentsRef.current];
+      const capturedTrace = [...turnTraceRef.current];
+
       setMessages((prev) => [
         ...prev,
         {
           id: result.turnId,
           role: 'assistant',
-          content: result.text || 'Completed without textual output.',
+          content: answerText,
           meta: `${result.modelUsed} · ${result.routerUsed}`,
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
+          agentsRun: capturedAgents,
+          turnTrace: capturedTrace,
+          verdict: inferVerdict(answerText)
         }
       ]);
       setActiveRouter(engine.getActiveRouterInfo());
@@ -483,7 +686,7 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     const excerpt = raw.slice(0, 6000);
     void runPrompt(
       `Mask PII and analyze this active contract document for legal risks and redline proposals:\n\n${excerpt}`,
-      'Active Document Audit'
+      'Loaded Document Audit'
     );
   };
 
@@ -491,17 +694,24 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5173';
     void runPrompt(
       `Inspect Open Agentic Web MVP 0.3 conformance for ${origin} including agent-manifest.json, network schema, CORS headers, and agent-card.`,
-      'Self Conformance Audit'
+      'Site Conformance Check'
     );
   };
 
   const handleSelectPeerPreset = (presetId: string) => {
     setSelectedPeerId(presetId);
+    if (presetId === 'custom') {
+      setPeerUrlInput('');
+      setProbeResult(null);
+      setPeerRunResult(null);
+      return;
+    }
     const preset = PEER_PRESETS.find((p) => p.id === presetId);
     if (preset) {
       setPeerUrlInput(preset.url);
       setPeerQueryInput(preset.defaultQuery);
       setProbeResult(null);
+      setPeerRunResult(null);
     }
   };
 
@@ -557,6 +767,8 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
     if (!engine || !target || isBusy) return;
 
     setIsBusy(true);
+    setPeerRunResult(null);
+    peerTraceRef.current = [];
     setActiveNodes(new Set(['legal_concierge', 'peer_compliance_verifier']));
     setActiveEdges(new Set(['legal_concierge->peer_compliance_verifier']));
 
@@ -574,40 +786,35 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
       peerQueryInput.trim() ||
       'Verify compliance posture, router locking, and sly_data PII boundary isolation.';
 
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `peer_u_${Date.now().toString(36)}`,
-        role: 'user',
-        content: `Invoke peer \`${target}\`: ${queryText}`,
-        meta: 'Peer Composition (sly_data boundary test)',
-        timestamp: new Date().toISOString()
-      }
-    ]);
-
     try {
       const res = await engine.runPeerQuery(target, queryText, simulatedSlyData);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `peer_a_${Date.now().toString(36)}`,
-          role: 'assistant',
-          content: res.text,
-          meta: `Peer Response · ${target}`,
-          timestamp: new Date().toISOString()
-        }
-      ]);
+      const remoteEvent = peerTraceRef.current.find((ev) => ev.kind === 'remote_call');
+      const slyEvent = peerTraceRef.current.find(
+        (ev) => ev.kind === 'sly_data_boundary' && String(ev.detail.direction || 'downstream') === 'downstream'
+      );
+      const slyDiff = slyEvent ? extractSlyDiff(slyEvent.detail) : { allowed: allowedDownstreamSly, stripped: BLOCKED_LOCAL_KEYS };
+
+      setPeerRunResult({
+        target,
+        text: res.text,
+        routerLocked: String(remoteEvent?.detail.callerRouterUsed || activeRouter?.baseUrl || 'browser://mock'),
+        ignoredPeerRouter: remoteEvent?.detail.peerManifestDeclaredRouterIgnored
+          ? String(remoteEvent.detail.peerManifestDeclaredRouterIgnored)
+          : undefined,
+        allowedKeys: slyDiff.allowed,
+        strippedKeys: slyDiff.stripped,
+        timestamp: new Date().toISOString()
+      });
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `peer_err_${Date.now().toString(36)}`,
-          role: 'system',
-          content: `Peer invocation failed: ${err instanceof Error ? err.message : String(err)}`,
-          meta: 'Peer Composition Error',
-          timestamp: new Date().toISOString()
-        }
-      ]);
+      setPeerRunResult({
+        target,
+        text: err instanceof Error ? err.message : String(err),
+        routerLocked: activeRouter?.baseUrl || 'browser://mock',
+        allowedKeys: [],
+        strippedKeys: BLOCKED_LOCAL_KEYS,
+        timestamp: new Date().toISOString(),
+        isError: true
+      });
     } finally {
       setIsBusy(false);
     }
@@ -720,7 +927,7 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
 
   const hasActiveDocument = Boolean(activeDocumentText && activeDocumentText.trim().length > 20);
   const allowedSlyDisplay = useMemo(
-    () => (allowedDownstreamSly.length > 0 ? allowedDownstreamSly.join(', ') : 'audit_id'),
+    () => (allowedDownstreamSly.length > 0 ? allowedDownstreamSly : ['review_session_id', 'jurisdiction_hint']),
     [allowedDownstreamSly]
   );
 
@@ -728,430 +935,338 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
   const isEdgeActive = (edgeId: string) => activeEdges.has(edgeId);
 
   return (
-    <section className="agentic-workbench" aria-label="Open Agentic Web Workbench">
-      {/* 1. Live Conformance Header */}
-      <div className="agentic-conformance-bar">
-        <div className="agentic-conformance-left">
-          <div className="agentic-title-row">
-            <h2 className="agentic-headline">Open Agentic Web Node</h2>
-            <span
-              className={`agentic-status-badge ${
-                bootState === 'valid'
-                  ? 'is-valid'
-                  : bootState === 'error'
-                    ? 'is-error'
-                    : 'is-loading'
-              }`}
-            >
-              <span className="agentic-status-dot" />
-              {bootState === 'valid'
-                ? `MVP 0.3 Valid · ${frontMan}`
+    <section className="agentic-shell" aria-label="Open Agentic Web">
+      {/* 1. Calm Centered Hero + Quiet Status Pill with Popover */}
+      <header className="agentic-hero">
+        <div className="agentic-pill-anchor" ref={specPopoverRef}>
+          <button
+            type="button"
+            className={`agentic-quiet-pill ${
+              bootState === 'valid'
+                ? 'is-valid'
                 : bootState === 'error'
-                  ? 'Validation Failed'
-                  : 'Validating Manifest...'}
-            </span>
-          </div>
-          <p className="agentic-subtitle">
-            {bootState === 'error' && bootError
-              ? bootError
-              : `Network: ${networkName} · ${registeredActionCount} browser actions wired · Router: ${
-                  activeRouter?.mock
-                    ? 'browser://mock ($0)'
-                    : activeRouter?.baseUrl || 'browser://mock'
-                }`}
-          </p>
-        </div>
-
-        <nav className="agentic-discovery-links" aria-label="Open Agentic Web Discovery Files">
-          <a href="/agent-manifest.json" target="_blank" rel="noopener noreferrer">
-            agent-manifest.json
-          </a>
-          <a href="/legalease_node.network.json" target="_blank" rel="noopener noreferrer">
-            legalease_node.network.json
-          </a>
-          <a href="/links.json" target="_blank" rel="noopener noreferrer">
-            links.json
-          </a>
-          <a href="/.well-known/agent-card.json" target="_blank" rel="noopener noreferrer">
-            .well-known/agent-card.json
-          </a>
-        </nav>
-      </div>
-
-      {/* 2. Interactive SVG Agent-Network Topology Graph */}
-      <div className="panel-card agentic-topology-card">
-        <div className="agentic-section-head">
-          <div>
-            <h3>Agent-Network Topology &amp; Zero-PII Firewall</h3>
-            <p>
-              Live execution graph for <code>{networkName}</code>. Nodes and edges illuminate as
-              trace events stream in.
-            </p>
-          </div>
-          <div className="agentic-firewall-pill" role="status">
-            <span className="firewall-tag-ok">Allowed: {allowedSlyDisplay}</span>
-            <span className="firewall-divider">|</span>
-            <span className="firewall-tag-strip">Stripped: raw_pii_vault, ssn, aws_key</span>
-          </div>
-        </div>
-
-        <div className="agentic-svg-wrap">
-          <svg
-            viewBox="0 0 920 265"
-            className="agentic-topology-svg"
-            role="img"
-            aria-label="LegalEase multi-agent network topology showing legal_concierge connected to four local specialists and peer_compliance_verifier behind a sly_data zero-PII firewall"
+                  ? 'is-error'
+                  : 'is-loading'
+            }`}
+            aria-expanded={specDrawerOpen}
+            onClick={() => setSpecDrawerOpen((prev) => !prev)}
           >
-            <defs>
-              <marker
-                id="agentic-arrow"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#9CA3AF" />
-              </marker>
-              <marker
-                id="agentic-arrow-active"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0B4F3A" />
-              </marker>
-            </defs>
+            <span className="agentic-status-dot" />
+            <span>
+              {bootState === 'valid'
+                ? 'Open Agentic Web · MVP 0.3 Valid'
+                : bootState === 'error'
+                  ? 'Open Agentic Web · Manifest Error'
+                  : 'Open Agentic Web · Validating...'}
+            </span>
+            <span className="agentic-pill-caret" aria-hidden="true">
+              {specDrawerOpen ? '▴' : '▾'}
+            </span>
+          </button>
 
-            {/* Edges: Front Man -> 4 Local Specialists */}
-            <path
-              d="M 270 72 C 210 112, 130 132, 110 166"
-              className={`topo-edge ${isEdgeActive('legal_concierge->pii_vault_guardian') ? 'is-active' : ''}`}
-              markerEnd={
-                isEdgeActive('legal_concierge->pii_vault_guardian')
-                  ? 'url(#agentic-arrow-active)'
-                  : 'url(#agentic-arrow)'
-              }
-            />
-            <path
-              d="M 305 84 C 295 122, 285 138, 285 166"
-              className={`topo-edge ${isEdgeActive('legal_concierge->clause_risk_analyst') ? 'is-active' : ''}`}
-              markerEnd={
-                isEdgeActive('legal_concierge->clause_risk_analyst')
-                  ? 'url(#agentic-arrow-active)'
-                  : 'url(#agentic-arrow)'
-              }
-            />
-            <path
-              d="M 355 84 C 395 122, 445 138, 460 166"
-              className={`topo-edge ${isEdgeActive('legal_concierge->redline_negotiator') ? 'is-active' : ''}`}
-              markerEnd={
-                isEdgeActive('legal_concierge->redline_negotiator')
-                  ? 'url(#agentic-arrow-active)'
-                  : 'url(#agentic-arrow)'
-              }
-            />
-            <path
-              d="M 390 74 C 495 112, 595 132, 635 166"
-              className={`topo-edge ${isEdgeActive('legal_concierge->spec_conformance_auditor') ? 'is-active' : ''}`}
-              markerEnd={
-                isEdgeActive('legal_concierge->spec_conformance_auditor')
-                  ? 'url(#agentic-arrow-active)'
-                  : 'url(#agentic-arrow)'
-              }
-            />
-
-            {/* Peer Link Edge with Firewall Boundary */}
-            <line
-              x1="430"
-              y1="52"
-              x2="684"
-              y2="52"
-              className={`topo-edge topo-edge-peer ${
-                isEdgeActive('legal_concierge->peer_compliance_verifier') ? 'is-active' : ''
-              }`}
-              markerEnd={
-                isEdgeActive('legal_concierge->peer_compliance_verifier')
-                  ? 'url(#agentic-arrow-active)'
-                  : 'url(#agentic-arrow)'
-              }
-            />
-
-            {/* Firewall Shield Pill on Peer Edge */}
-            <g transform="translate(474, 24)">
-              <rect
-                x="0"
-                y="0"
-                width="166"
-                height="54"
-                rx="10"
-                className="topo-firewall-box"
-              />
-              <text x="83" y="18" textAnchor="middle" className="topo-firewall-title">
-                sly_data Zero-PII Firewall
-              </text>
-              <text x="83" y="33" textAnchor="middle" className="topo-firewall-allow">
-                Allow: {allowedDownstreamSly[0] || 'audit_id'}
-              </text>
-              <text x="83" y="46" textAnchor="middle" className="topo-firewall-strip">
-                Strip: vault · ssn · aws_key
-              </text>
-            </g>
-
-            {/* Front Man Node */}
-            <g
-              transform="translate(226, 18)"
-              className={`topo-node topo-node-front ${isNodeActive('legal_concierge') ? 'is-active' : ''}`}
-            >
-              <rect width="204" height="66" rx="12" />
-              <text x="102" y="25" textAnchor="middle" className="topo-node-kicker">
-                FRONT MAN · COORDINATOR
-              </text>
-              <text x="102" y="45" textAnchor="middle" className="topo-node-title">
-                legal_concierge
-              </text>
-              <text x="102" y="59" textAnchor="middle" className="topo-node-sub">
-                save_compliance_brief (write)
-              </text>
-            </g>
-
-            {/* Peer Node */}
-            <g
-              transform="translate(690, 18)"
-              className={`topo-node topo-node-peer ${
-                isNodeActive('peer_compliance_verifier') ? 'is-active' : ''
-              }`}
-            >
-              <rect width="212" height="66" rx="12" />
-              <text x="106" y="25" textAnchor="middle" className="topo-node-kicker">
-                LINKED PEER · CONSENTED
-              </text>
-              <text x="106" y="45" textAnchor="middle" className="topo-node-title">
-                peer_compliance_verifier
-              </text>
-              <text x="106" y="59" textAnchor="middle" className="topo-node-sub">
-                compliance_verifier · router locked
-              </text>
-            </g>
-
-            {/* Specialist 1: pii_vault_guardian */}
-            <g
-              transform="translate(18, 170)"
-              className={`topo-node ${isNodeActive('pii_vault_guardian') ? 'is-active' : ''}`}
-            >
-              <rect width="176" height="72" rx="12" />
-              <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
-                SPECIALIST 01
-              </text>
-              <text x="88" y="44" textAnchor="middle" className="topo-node-title">
-                pii_vault_guardian
-              </text>
-              <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
-                action: mask_pii
-              </text>
-            </g>
-
-            {/* Specialist 2: clause_risk_analyst */}
-            <g
-              transform="translate(208, 170)"
-              className={`topo-node ${isNodeActive('clause_risk_analyst') ? 'is-active' : ''}`}
-            >
-              <rect width="176" height="72" rx="12" />
-              <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
-                SPECIALIST 02
-              </text>
-              <text x="88" y="44" textAnchor="middle" className="topo-node-title">
-                clause_risk_analyst
-              </text>
-              <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
-                action: analyze_contract
-              </text>
-            </g>
-
-            {/* Specialist 3: redline_negotiator */}
-            <g
-              transform="translate(398, 170)"
-              className={`topo-node ${isNodeActive('redline_negotiator') ? 'is-active' : ''}`}
-            >
-              <rect width="176" height="72" rx="12" />
-              <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
-                SPECIALIST 03
-              </text>
-              <text x="88" y="44" textAnchor="middle" className="topo-node-title">
-                redline_negotiator
-              </text>
-              <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
-                negotiate / explain_clause
-              </text>
-            </g>
-
-            {/* Specialist 4: spec_conformance_auditor */}
-            <g
-              transform="translate(588, 170)"
-              className={`topo-node ${isNodeActive('spec_conformance_auditor') ? 'is-active' : ''}`}
-            >
-              <rect width="194" height="72" rx="12" />
-              <text x="97" y="24" textAnchor="middle" className="topo-node-kicker">
-                SPECIALIST 04
-              </text>
-              <text x="97" y="44" textAnchor="middle" className="topo-node-title">
-                spec_conformance_auditor
-              </text>
-              <text x="97" y="60" textAnchor="middle" className="topo-node-sub">
-                action: inspect_agentic_site
-              </text>
-            </g>
-          </svg>
-        </div>
-      </div>
-
-      {/* 3. Main Two-Column Grid */}
-      <div className="agentic-main-grid">
-        {/* Left Column: Multi-Agent Console + Peer Composition */}
-        <div className="agentic-col-primary">
-          {/* Multi-Agent Console */}
-          <div className="panel-card agentic-console-card">
-            <div className="agentic-section-head">
-              <div>
-                <h3>Multi-Agent Console</h3>
-                <p>Run 1-click judge demos or converse directly with <code>{frontMan}</code>.</p>
+          {specDrawerOpen && (
+            <div className="agentic-spec-popover" role="region" aria-label="Manifest and Spec Details">
+              <div className="agentic-spec-meta">
+                <div>
+                  <span className="agentic-spec-label">Network</span>
+                  <code className="mono">{networkName}</code>
+                </div>
+                <div>
+                  <span className="agentic-spec-label">Coordinator</span>
+                  <code className="mono">{frontMan}</code>
+                </div>
+                <div>
+                  <span className="agentic-spec-label">Router</span>
+                  <code className="mono">
+                    {activeRouter?.mock ? 'browser://mock ($0)' : activeRouter?.baseUrl || 'browser://mock'}
+                  </code>
+                </div>
+                <div>
+                  <span className="agentic-spec-label">Actions</span>
+                  <code className="mono">{registeredActionCount} wired</code>
+                </div>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={isBusy}
-                onClick={() => {
-                  engineRef.current?.resetHistory();
-                  setMessages((prev) => prev.slice(0, 1));
-                }}
-              >
-                Clear Thread
-              </button>
+              {bootError && <p className="agentic-spec-error">{bootError}</p>}
+              <div className="agentic-spec-links">
+                <a href="/agent-manifest.json" target="_blank" rel="noopener noreferrer">
+                  /agent-manifest.json
+                </a>
+                <a href="/legalease_node.network.json" target="_blank" rel="noopener noreferrer">
+                  /legalease_node.network.json
+                </a>
+                <a href="/links.json" target="_blank" rel="noopener noreferrer">
+                  /links.json
+                </a>
+                <a href="/.well-known/agent-card.json" target="_blank" rel="noopener noreferrer">
+                  /.well-known/agent-card.json
+                </a>
+              </div>
             </div>
+          )}
+        </div>
 
-            {/* 1-Click Judge Demo Prompts */}
-            <div className="agentic-demo-bar" role="group" aria-label="1-Click Judge Demo Prompts">
-              <button
-                type="button"
-                className="agentic-demo-chip"
-                disabled={isBusy}
-                onClick={() => void runPrompt(SAMPLE_MSA_PROMPT, 'Demo: Mask PII & Audit MSA')}
-              >
-                Mask PII &amp; Audit Sample MSA
-              </button>
-              <button
-                type="button"
-                className="agentic-demo-chip"
-                disabled={isBusy}
-                onClick={() =>
-                  void runPrompt(NEGOTIATE_PROMPT, 'Demo: Negotiate Unlimited Liability')
-                }
-              >
-                Negotiate Unlimited Liability Clause
-              </button>
-              <button
-                type="button"
-                className="agentic-demo-chip"
-                disabled={isBusy}
-                onClick={handleInspectSelf}
-              >
-                Inspect Live Agentic Site (Self)
-              </button>
-              <button
-                type="button"
-                className="agentic-demo-chip"
-                disabled={isBusy}
-                onClick={() =>
-                  void runPrompt(SAVE_BRIEF_PROMPT, 'Demo: Save Compliance Brief (Write Confirm)')
-                }
-              >
-                Save Redacted Compliance Brief
-              </button>
-              {hasActiveDocument && (
+        <h1 className="agentic-hero-title">Private legal agents, built for the open web.</h1>
+        <p className="agentic-hero-subtitle">
+          Sensitive details are masked in your browser before any agent or external site touches your contract.
+        </p>
+
+        {/* Clean 3-Tab Step Navigation */}
+        <nav className="agentic-step-nav" role="tablist" aria-label="Agentic Web Views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'ask'}
+            className={`agentic-step-tab ${activeTab === 'ask' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('ask')}
+          >
+            Ask Agents
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'peer'}
+            className={`agentic-step-tab ${activeTab === 'peer' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('peer')}
+          >
+            Connect Peer
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'network'}
+            className={`agentic-step-tab ${activeTab === 'network' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('network')}
+          >
+            Network &amp; Router
+          </button>
+        </nav>
+      </header>
+
+      {/* ====================================================================
+          TAB 1: ASK AGENTS (Default calm single-column experience)
+         ==================================================================== */}
+      {activeTab === 'ask' && (
+        <div className="agentic-ask-canvas" role="tabpanel" aria-label="Ask Agents">
+          {messages.length === 0 ? (
+            <div className="agentic-starter-stage">
+              <div className="agentic-starter-grid">
                 <button
                   type="button"
-                  className="agentic-demo-chip is-highlight"
+                  className="agentic-starter-card"
                   disabled={isBusy}
-                  onClick={handleAuditActiveDocument}
+                  onClick={() => void runPrompt(SAMPLE_MSA_PROMPT, 'Sample Contract Audit')}
                 >
-                  Audit Active Document in Agentic Network
+                  <span className="agentic-starter-title">Audit a sample contract</span>
+                  <span className="agentic-starter-desc">
+                    Masks SSN, email &amp; API keys locally, then flags risky clauses.
+                  </span>
                 </button>
-              )}
-            </div>
 
-            {/* Conversation Thread */}
-            <div className="agentic-thread" role="log" aria-live="polite">
-              {messages.map((msg) => (
-                <article
-                  key={msg.id}
-                  className={`agentic-msg agentic-msg-${msg.role}`}
+                <button
+                  type="button"
+                  className="agentic-starter-card"
+                  disabled={isBusy}
+                  onClick={() => void runPrompt(NEGOTIATE_PROMPT, 'Clause Negotiation')}
                 >
-                  <header className="agentic-msg-meta">
-                    <span className="agentic-msg-role">
-                      {msg.role === 'user'
-                        ? 'You'
-                        : msg.role === 'assistant'
-                          ? 'legal_concierge'
-                          : 'System'}
-                    </span>
-                    {msg.meta && <span className="agentic-msg-sub">{msg.meta}</span>}
-                    <time className="mono tabular">{formatShortTime(msg.timestamp)}</time>
-                  </header>
-                  {msg.role === 'assistant' ? (
-                    <div
-                      className="agentic-markdown"
-                      dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(msg.content) }}
-                    />
-                  ) : (
-                    <div className="agentic-msg-plain">{msg.content}</div>
-                  )}
-                </article>
-              ))}
-              {isBusy && (
-                <div className="agentic-running-indicator">
-                  <span className="agentic-spinner" aria-hidden="true" />
-                  <span>Executing agent network turn...</span>
+                  <span className="agentic-starter-title">Negotiate a harsh clause</span>
+                  <span className="agentic-starter-desc">
+                    Drafts a balanced counter-proposal for unlimited liability.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="agentic-starter-card"
+                  disabled={isBusy}
+                  onClick={handleInspectSelf}
+                >
+                  <span className="agentic-starter-title">Check an agentic site</span>
+                  <span className="agentic-starter-desc">
+                    Verifies live manifest, CORS headers, and security rules.
+                  </span>
+                </button>
+              </div>
+
+              {hasActiveDocument && (
+                <div className="agentic-loaded-doc-row">
+                  <button
+                    type="button"
+                    className="agentic-loaded-doc-pill"
+                    disabled={isBusy}
+                    onClick={handleAuditActiveDocument}
+                  >
+                    <span className="agentic-status-dot" />
+                    Audit my loaded document
+                  </button>
                 </div>
               )}
-              <div ref={chatEndRef} />
             </div>
+          ) : (
+            <div className="agentic-conversation-stage">
+              <div className="agentic-conversation-bar">
+                <span className="agentic-conversation-label">Active session</span>
+                <div className="agentic-conversation-actions">
+                  {hasActiveDocument && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={isBusy}
+                      onClick={handleAuditActiveDocument}
+                    >
+                      Audit my loaded document
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={isBusy}
+                    onClick={() => {
+                      engineRef.current?.resetHistory();
+                      setMessages([]);
+                      setExpandedTraceIds(new Set());
+                    }}
+                  >
+                    New conversation
+                  </button>
+                </div>
+              </div>
 
-            {/* Composer */}
-            <form className="agentic-composer" onSubmit={handleChatSubmit}>
-              <input
-                type="text"
-                className="agentic-input"
-                value={promptInput}
-                onChange={(e) => setPromptInput(e.target.value)}
-                placeholder="Ask legal_concierge to mask PII, audit a clause, negotiate redlines, or inspect an agentic URL..."
-                disabled={isBusy}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isBusy || !promptInput.trim()}
-              >
-                {isBusy ? 'Running...' : 'Send'}
-              </button>
-            </form>
-          </div>
+              <div className="agentic-results-stack" role="log" aria-live="polite">
+                {messages.map((msg) => {
+                  if (msg.role === 'user') {
+                    return (
+                      <div key={msg.id} className="agentic-user-bubble">
+                        <div className="agentic-user-bubble-head">
+                          <span>{msg.meta || 'You'}</span>
+                          <time className="mono tabular">{formatShortTime(msg.timestamp)}</time>
+                        </div>
+                        <div className="agentic-msg-plain">{msg.content}</div>
+                      </div>
+                    );
+                  }
 
-          {/* Consented Cross-Origin Peer Composition & Live Probe Panel */}
-          <div className="panel-card agentic-peer-card">
-            <div className="agentic-section-head">
-              <div>
-                <h3>Consented Cross-Origin Peer Composition &amp; Live Probe</h3>
-                <p>
-                  Probe any Open Agentic Web peer for MVP 0.3 conformance or invoke it with explicit
-                  visitor consent, locked caller router, and stripped <code>sly_data</code> PII.
-                </p>
+                  if (msg.role === 'system') {
+                    return (
+                      <div key={msg.id} className="agentic-system-card">
+                        <strong>{msg.meta || 'Notice'}</strong>
+                        <p>{msg.content}</p>
+                      </div>
+                    );
+                  }
+
+                  const traceCount = msg.turnTrace?.length ?? 0;
+                  const traceOpen = expandedTraceIds.has(msg.id);
+                  const flowAgents =
+                    msg.agentsRun && msg.agentsRun.length > 0 ? msg.agentsRun : ['legal_concierge'];
+
+                  return (
+                    <article key={msg.id} className="agentic-result-card">
+                      <div className="agentic-result-head">
+                        <span
+                          className={`agentic-verdict-pill tone-${msg.verdict?.tone || 'ok'}`}
+                        >
+                          {msg.verdict?.label || 'Completed'}
+                        </span>
+                        <time className="mono tabular agentic-result-time">
+                          {formatShortTime(msg.timestamp)}
+                        </time>
+                      </div>
+
+                      <div
+                        className="agentic-markdown"
+                        dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(msg.content) }}
+                      />
+
+                      <div className="agentic-flow-strip">
+                        <div className="agentic-flow-hops" aria-label="Agents that ran">
+                          {flowAgents.map((agentId, idx) => (
+                            <span key={`${msg.id}-${agentId}`} className="agentic-flow-hop-wrap">
+                              {idx > 0 && (
+                                <span className="agentic-flow-arrow" aria-hidden="true">
+                                  &rarr;
+                                </span>
+                              )}
+                              <span className="agentic-flow-chip">{humanizeAgent(agentId)}</span>
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="agentic-flow-actions">
+                          <button
+                            type="button"
+                            className="agentic-inline-btn"
+                            disabled={isBusy}
+                            onClick={() => void runPrompt(SAVE_BRIEF_PROMPT, 'Save Compliance Brief')}
+                          >
+                            Save Brief
+                          </button>
+                          <button
+                            type="button"
+                            className="agentic-inline-btn"
+                            aria-expanded={traceOpen}
+                            onClick={() => toggleTurnTrace(msg.id)}
+                          >
+                            {traceOpen ? 'Hide Trace' : `View Trace (${traceCount})`}
+                          </button>
+                        </div>
+                      </div>
+
+                      {traceOpen && (
+                        <div className="agentic-inline-trace">
+                          {traceCount === 0 ? (
+                            <p className="agentic-empty-note">No trace events recorded for this turn.</p>
+                          ) : (
+                            msg.turnTrace?.map((ev) => <TraceEventCard key={ev.id} ev={ev} />)
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {isBusy && (
+                  <div className="agentic-running-card">
+                    <span className="agentic-spinner" aria-hidden="true" />
+                    <span>Running local legal agents...</span>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
               </div>
             </div>
+          )}
 
+          {/* Clean Inviting Prompt Input Bar */}
+          <form className="agentic-prompt-bar" onSubmit={handleChatSubmit}>
+            <input
+              type="text"
+              className="agentic-prompt-input"
+              value={promptInput}
+              onChange={(e) => setPromptInput(e.target.value)}
+              placeholder="Paste a contract clause or ask LegalEase agents..."
+              disabled={isBusy}
+              aria-label="Ask LegalEase agents"
+            />
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={isBusy || !promptInput.trim()}
+            >
+              {isBusy ? 'Running...' : 'Send'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 2: CONNECT PEER (Focused Peer-to-Peer & Privacy Firewall)
+         ==================================================================== */}
+      {activeTab === 'peer' && (
+        <div className="agentic-peer-canvas" role="tabpanel" aria-label="Connect Peer">
+          <p className="agentic-tab-intro">
+            Call another open agentic website while proving your private details never leave your browser.
+          </p>
+
+          <div className="panel-card agentic-peer-sheet">
             <div className="agentic-peer-presets" role="group" aria-label="Peer Presets">
               {PEER_PRESETS.map((preset) => (
                 <button
@@ -1164,11 +1279,19 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
                   {preset.label}
                 </button>
               ))}
+              <button
+                type="button"
+                className={`agentic-preset-pill ${selectedPeerId === 'custom' ? 'is-selected' : ''}`}
+                disabled={isBusy}
+                onClick={() => handleSelectPeerPreset('custom')}
+              >
+                Custom URL
+              </button>
             </div>
 
             <div className="agentic-field-grid">
               <label className="agentic-field">
-                <span>Peer Target URL</span>
+                <span>Peer URL</span>
                 <input
                   type="text"
                   className="agentic-input mono"
@@ -1183,12 +1306,13 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
               </label>
 
               <label className="agentic-field">
-                <span>Peer Query (Plain-Language, &lt;140 chars recommended)</span>
+                <span>Request Message</span>
                 <input
                   type="text"
                   className="agentic-input"
                   value={peerQueryInput}
                   onChange={(e) => setPeerQueryInput(e.target.value)}
+                  placeholder="Verify compliance posture and PII isolation."
                   disabled={isBusy}
                 />
               </label>
@@ -1201,7 +1325,7 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
                 disabled={isBusy || isProbing || !peerUrlInput.trim()}
                 onClick={() => void handleProbePeer()}
               >
-                {isProbing ? 'Probing...' : 'Probe Peer'}
+                {isProbing ? 'Testing...' : 'Test Connection'}
               </button>
               <button
                 type="button"
@@ -1209,19 +1333,15 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
                 disabled={isBusy || !peerUrlInput.trim()}
                 onClick={() => void handleInvokePeer()}
               >
-                Invoke Peer (With Consent)
+                {isBusy ? 'Calling Peer...' : 'Call Peer Privately'}
               </button>
-              <span className="agentic-sly-hint">
-                Simulates <code>sly_data</code>:{' '}
-                <code>&#123; review_session_id, audit_id, raw_pii_vault, ssn, aws_key &#125;</code>
-              </span>
             </div>
 
             {probeResult && (
               <div className={`agentic-probe-result ${probeResult.conforming ? 'is-pass' : 'is-fail'}`}>
                 <div className="agentic-probe-head">
                   <span className={`agentic-badge ${probeResult.conforming ? 'badge-ok' : 'badge-fail'}`}>
-                    {probeResult.conforming ? 'MVP 0.3 PASS' : 'CONFORMANCE ISSUES'}
+                    {probeResult.conforming ? 'PASS' : 'ISSUES FOUND'}
                   </span>
                   <span className="mono">{probeResult.siteUrl}</span>
                   {probeResult.brand && <span>· {probeResult.brand}</span>}
@@ -1249,125 +1369,473 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
               </div>
             )}
           </div>
-        </div>
 
-        {/* Right Column: BYOK Router, Execution Trace Timeline, Saved Briefs */}
-        <div className="agentic-col-secondary">
-          {/* BYOK Router Configuration */}
-          <div className="panel-card agentic-router-card">
-            <div className="agentic-section-head">
-              <div>
-                <h3>BYOK Router Configuration</h3>
-                <p>Caller-controlled inference routing. Peers never receive your API key.</p>
+          {/* 2-Column Privacy Firewall Summary */}
+          <div className="agentic-firewall-grid" aria-label="Privacy Firewall Summary">
+            <div className="agentic-firewall-col is-shared">
+              <div className="agentic-firewall-col-head">
+                <span className="agentic-firewall-dot is-ok" />
+                <h3>Shared with Peer</h3>
+              </div>
+              <p>Only non-sensitive coordination keys leave your browser.</p>
+              <div className="agentic-key-pills">
+                {allowedSlyDisplay.map((k) => (
+                  <span key={k} className="sly-pill is-allowed">
+                    {k}
+                  </span>
+                ))}
               </div>
             </div>
 
-            <div className="agentic-router-presets">
-              {PROVIDER_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`agentic-preset-pill ${routerPresetId === preset.id ? 'is-selected' : ''}`}
-                  onClick={() => handleSelectRouterPreset(preset.id)}
-                >
-                  {preset.id === 'mock'
-                    ? 'Browser Mock ($0)'
-                    : preset.id === 'gemini'
-                      ? 'Google Gemini (CORS)'
-                      : preset.id === 'openai'
-                        ? 'OpenAI'
-                        : preset.id === 'openrouter'
-                          ? 'OpenRouter'
-                          : 'Ollama (127.0.0.1)'}
-                </button>
-              ))}
-            </div>
-
-            <div className="agentic-field-stack">
-              <label className="agentic-field">
-                <span>Router Base URL</span>
-                <input
-                  type="text"
-                  className="agentic-input mono"
-                  value={routerUrlInput}
-                  onChange={(e) => {
-                    setRouterPresetId('custom');
-                    setRouterUrlInput(e.target.value);
-                  }}
-                />
-              </label>
-
-              <label className="agentic-field">
-                <span>Model</span>
-                <input
-                  type="text"
-                  className="agentic-input mono"
-                  value={modelInput}
-                  onChange={(e) => setModelInput(e.target.value)}
-                  placeholder="gemini-2.5-flash"
-                />
-              </label>
-
-              <label className="agentic-field">
-                <span>API Key (Optional for Mock / Ollama)</span>
-                <div className="agentic-key-row">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    className="agentic-input mono"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder={routerUrlInput === 'browser://mock' ? 'Not required in Mock mode' : 'Enter BYOK API key'}
-                    disabled={routerUrlInput === 'browser://mock'}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setShowApiKey((prev) => !prev)}
-                  >
-                    {showApiKey ? 'Hide' : 'Show'}
-                  </button>
-                </div>
-              </label>
-
-              <div className="agentic-scope-row" role="radiogroup" aria-label="Key Storage Scope">
-                <label className="agentic-radio">
-                  <input
-                    type="radio"
-                    name="byok-scope"
-                    checked={storageScope === 'session'}
-                    onChange={() => setStorageScope('session')}
-                  />
-                  <span>Tab sessionStorage</span>
-                </label>
-                <label className="agentic-radio">
-                  <input
-                    type="radio"
-                    name="byok-scope"
-                    checked={storageScope === 'local'}
-                    onChange={() => setStorageScope('local')}
-                  />
-                  <span>Origin localStorage</span>
-                </label>
+            <div className="agentic-firewall-col is-blocked">
+              <div className="agentic-firewall-col-head">
+                <span className="agentic-firewall-dot is-block" />
+                <h3>Blocked Locally</h3>
               </div>
-
-              <div className="agentic-btn-row">
-                <button type="button" className="btn btn-primary btn-sm" onClick={handleApplyRouter}>
-                  Apply Router
-                </button>
-                <button type="button" className="btn btn-sm" onClick={handleResetRouter}>
-                  Reset to Mock
-                </button>
+              <p>Stripped automatically before any peer request is dispatched.</p>
+              <div className="agentic-key-pills">
+                {BLOCKED_LOCAL_KEYS.map((k) => (
+                  <span key={k} className="sly-pill is-stripped">
+                    {k}
+                  </span>
+                ))}
               </div>
-
-              {routerNotice && <p className="agentic-router-notice">{routerNotice}</p>}
             </div>
           </div>
 
-          {/* Readable Execution Trace Timeline */}
-          <div className="panel-card agentic-trace-card">
+          {/* Peer Execution Result + Router Locked Confirmation */}
+          {peerRunResult && (
+            <div className={`panel-card agentic-peer-result ${peerRunResult.isError ? 'is-error' : ''}`}>
+              {!peerRunResult.isError && (
+                <div className="agentic-router-locked-bar">
+                  <span className="agentic-badge badge-ok">Router Locked</span>
+                  <span>
+                    Ran on your router <code className="mono">{peerRunResult.routerLocked}</code>
+                    {peerRunResult.ignoredPeerRouter
+                      ? ` · ignored peer router (${peerRunResult.ignoredPeerRouter})`
+                      : ' · API key never shared'}
+                  </span>
+                </div>
+              )}
+
+              <div className="agentic-result-head">
+                <span className="mono agentic-peer-result-target">{peerRunResult.target}</span>
+                <time className="mono tabular agentic-result-time">
+                  {formatShortTime(peerRunResult.timestamp)}
+                </time>
+              </div>
+
+              {peerRunResult.isError ? (
+                <p className="agentic-probe-errors">{peerRunResult.text}</p>
+              ) : (
+                <div
+                  className="agentic-markdown"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(peerRunResult.text) }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 3: NETWORK & ROUTER (Judges & Power Users)
+         ==================================================================== */}
+      {activeTab === 'network' && (
+        <div className="agentic-network-canvas" role="tabpanel" aria-label="Network and Router">
+          {/* Live Agent Network Topology */}
+          <div className="panel-card agentic-topology-card">
             <div className="agentic-section-head">
               <div>
-                <h3>Execution Trace Timeline</h3>
+                <h3>Live Agent Network Topology</h3>
+                <p>
+                  Execution graph for <code>{networkName}</code>. Active hops illuminate as agents execute.
+                </p>
+              </div>
+              <div className="agentic-firewall-pill" role="status">
+                <span className="firewall-tag-ok">Shared: {allowedSlyDisplay.join(', ')}</span>
+                <span className="firewall-divider">|</span>
+                <span className="firewall-tag-strip">Blocked: raw_pii_vault, ssn, aws_key</span>
+              </div>
+            </div>
+
+            <div className="agentic-svg-wrap">
+              <svg
+                viewBox="0 0 920 265"
+                className="agentic-topology-svg"
+                role="img"
+                aria-label="LegalEase multi-agent network topology showing legal_concierge connected to four local specialists and peer_compliance_verifier behind a sly_data zero-PII firewall"
+              >
+                <defs>
+                  <marker
+                    id="agentic-arrow"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#9CA3AF" />
+                  </marker>
+                  <marker
+                    id="agentic-arrow-active"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#0B4F3A" />
+                  </marker>
+                </defs>
+
+                <path
+                  d="M 270 72 C 210 112, 130 132, 110 166"
+                  className={`topo-edge ${isEdgeActive('legal_concierge->pii_vault_guardian') ? 'is-active' : ''}`}
+                  markerEnd={
+                    isEdgeActive('legal_concierge->pii_vault_guardian')
+                      ? 'url(#agentic-arrow-active)'
+                      : 'url(#agentic-arrow)'
+                  }
+                />
+                <path
+                  d="M 305 84 C 295 122, 285 138, 285 166"
+                  className={`topo-edge ${isEdgeActive('legal_concierge->clause_risk_analyst') ? 'is-active' : ''}`}
+                  markerEnd={
+                    isEdgeActive('legal_concierge->clause_risk_analyst')
+                      ? 'url(#agentic-arrow-active)'
+                      : 'url(#agentic-arrow)'
+                  }
+                />
+                <path
+                  d="M 355 84 C 395 122, 445 138, 460 166"
+                  className={`topo-edge ${isEdgeActive('legal_concierge->redline_negotiator') ? 'is-active' : ''}`}
+                  markerEnd={
+                    isEdgeActive('legal_concierge->redline_negotiator')
+                      ? 'url(#agentic-arrow-active)'
+                      : 'url(#agentic-arrow)'
+                  }
+                />
+                <path
+                  d="M 390 74 C 495 112, 595 132, 635 166"
+                  className={`topo-edge ${isEdgeActive('legal_concierge->spec_conformance_auditor') ? 'is-active' : ''}`}
+                  markerEnd={
+                    isEdgeActive('legal_concierge->spec_conformance_auditor')
+                      ? 'url(#agentic-arrow-active)'
+                      : 'url(#agentic-arrow)'
+                  }
+                />
+
+                <line
+                  x1="430"
+                  y1="52"
+                  x2="684"
+                  y2="52"
+                  className={`topo-edge topo-edge-peer ${
+                    isEdgeActive('legal_concierge->peer_compliance_verifier') ? 'is-active' : ''
+                  }`}
+                  markerEnd={
+                    isEdgeActive('legal_concierge->peer_compliance_verifier')
+                      ? 'url(#agentic-arrow-active)'
+                      : 'url(#agentic-arrow)'
+                  }
+                />
+
+                <g transform="translate(474, 24)">
+                  <rect x="0" y="0" width="166" height="54" rx="10" className="topo-firewall-box" />
+                  <text x="83" y="18" textAnchor="middle" className="topo-firewall-title">
+                    sly_data Zero-PII Firewall
+                  </text>
+                  <text x="83" y="33" textAnchor="middle" className="topo-firewall-allow">
+                    Allow: {allowedSlyDisplay[0] || 'review_session_id'}
+                  </text>
+                  <text x="83" y="46" textAnchor="middle" className="topo-firewall-strip">
+                    Strip: vault · ssn · aws_key
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(226, 18)"
+                  className={`topo-node topo-node-front ${isNodeActive('legal_concierge') ? 'is-active' : ''}`}
+                >
+                  <rect width="204" height="66" rx="12" />
+                  <text x="102" y="25" textAnchor="middle" className="topo-node-kicker">
+                    FRONT MAN · COORDINATOR
+                  </text>
+                  <text x="102" y="45" textAnchor="middle" className="topo-node-title">
+                    legal_concierge
+                  </text>
+                  <text x="102" y="59" textAnchor="middle" className="topo-node-sub">
+                    save_compliance_brief (write)
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(690, 18)"
+                  className={`topo-node topo-node-peer ${
+                    isNodeActive('peer_compliance_verifier') ? 'is-active' : ''
+                  }`}
+                >
+                  <rect width="212" height="66" rx="12" />
+                  <text x="106" y="25" textAnchor="middle" className="topo-node-kicker">
+                    LINKED PEER · CONSENTED
+                  </text>
+                  <text x="106" y="45" textAnchor="middle" className="topo-node-title">
+                    peer_compliance_verifier
+                  </text>
+                  <text x="106" y="59" textAnchor="middle" className="topo-node-sub">
+                    compliance_verifier · router locked
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(18, 170)"
+                  className={`topo-node ${isNodeActive('pii_vault_guardian') ? 'is-active' : ''}`}
+                >
+                  <rect width="176" height="72" rx="12" />
+                  <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
+                    SPECIALIST 01
+                  </text>
+                  <text x="88" y="44" textAnchor="middle" className="topo-node-title">
+                    pii_vault_guardian
+                  </text>
+                  <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
+                    action: mask_pii
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(208, 170)"
+                  className={`topo-node ${isNodeActive('clause_risk_analyst') ? 'is-active' : ''}`}
+                >
+                  <rect width="176" height="72" rx="12" />
+                  <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
+                    SPECIALIST 02
+                  </text>
+                  <text x="88" y="44" textAnchor="middle" className="topo-node-title">
+                    clause_risk_analyst
+                  </text>
+                  <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
+                    action: analyze_contract
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(398, 170)"
+                  className={`topo-node ${isNodeActive('redline_negotiator') ? 'is-active' : ''}`}
+                >
+                  <rect width="176" height="72" rx="12" />
+                  <text x="88" y="24" textAnchor="middle" className="topo-node-kicker">
+                    SPECIALIST 03
+                  </text>
+                  <text x="88" y="44" textAnchor="middle" className="topo-node-title">
+                    redline_negotiator
+                  </text>
+                  <text x="88" y="60" textAnchor="middle" className="topo-node-sub">
+                    negotiate / explain_clause
+                  </text>
+                </g>
+
+                <g
+                  transform="translate(588, 170)"
+                  className={`topo-node ${isNodeActive('spec_conformance_auditor') ? 'is-active' : ''}`}
+                >
+                  <rect width="194" height="72" rx="12" />
+                  <text x="97" y="24" textAnchor="middle" className="topo-node-kicker">
+                    SPECIALIST 04
+                  </text>
+                  <text x="97" y="44" textAnchor="middle" className="topo-node-title">
+                    spec_conformance_auditor
+                  </text>
+                  <text x="97" y="60" textAnchor="middle" className="topo-node-sub">
+                    action: inspect_agentic_site
+                  </text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          {/* 2-Column Row: Model & BYOK Router + Saved Compliance Briefs */}
+          <div className="agentic-network-grid">
+            <div className="panel-card">
+              <div className="agentic-section-head">
+                <div>
+                  <h3>Model &amp; BYOK Router</h3>
+                  <p>Caller-controlled inference. Peers never receive your API key.</p>
+                </div>
+              </div>
+
+              <div className="agentic-router-presets">
+                {PROVIDER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`agentic-preset-pill ${routerPresetId === preset.id ? 'is-selected' : ''}`}
+                    onClick={() => handleSelectRouterPreset(preset.id)}
+                  >
+                    {preset.id === 'mock'
+                      ? 'Browser Mock ($0)'
+                      : preset.id === 'gemini'
+                        ? 'Google Gemini'
+                        : preset.id === 'openai'
+                          ? 'OpenAI'
+                          : preset.id === 'openrouter'
+                            ? 'OpenRouter'
+                            : 'Ollama'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="agentic-field-stack">
+                <label className="agentic-field">
+                  <span>Router Base URL</span>
+                  <input
+                    type="text"
+                    className="agentic-input mono"
+                    value={routerUrlInput}
+                    onChange={(e) => {
+                      setRouterPresetId('custom');
+                      setRouterUrlInput(e.target.value);
+                    }}
+                  />
+                </label>
+
+                <label className="agentic-field">
+                  <span>Model</span>
+                  <input
+                    type="text"
+                    className="agentic-input mono"
+                    value={modelInput}
+                    onChange={(e) => setModelInput(e.target.value)}
+                    placeholder="gemini-2.5-flash"
+                  />
+                </label>
+
+                <label className="agentic-field">
+                  <span>API Key (Optional for Mock / Ollama)</span>
+                  <div className="agentic-key-row">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      className="agentic-input mono"
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                      placeholder={
+                        routerUrlInput === 'browser://mock'
+                          ? 'Not required in Mock mode'
+                          : 'Enter BYOK API key'
+                      }
+                      disabled={routerUrlInput === 'browser://mock'}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowApiKey((prev) => !prev)}
+                    >
+                      {showApiKey ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </label>
+
+                <div className="agentic-scope-row" role="radiogroup" aria-label="Key Storage Scope">
+                  <label className="agentic-radio">
+                    <input
+                      type="radio"
+                      name="byok-scope"
+                      checked={storageScope === 'session'}
+                      onChange={() => setStorageScope('session')}
+                    />
+                    <span>Tab sessionStorage</span>
+                  </label>
+                  <label className="agentic-radio">
+                    <input
+                      type="radio"
+                      name="byok-scope"
+                      checked={storageScope === 'local'}
+                      onChange={() => setStorageScope('local')}
+                    />
+                    <span>Origin localStorage</span>
+                  </label>
+                </div>
+
+                <div className="agentic-btn-row">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleApplyRouter}>
+                    Apply Router
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={handleResetRouter}>
+                    Reset to Mock
+                  </button>
+                </div>
+
+                {routerNotice && <p className="agentic-router-notice">{routerNotice}</p>}
+              </div>
+            </div>
+
+            <div className="panel-card">
+              <div className="agentic-section-head">
+                <div>
+                  <h3>Saved Compliance Briefs</h3>
+                  <p>Redacted receipts stored locally in your browser.</p>
+                </div>
+                <span className="agentic-count-pill tabular">{briefs.length}</span>
+              </div>
+
+              {briefs.length === 0 ? (
+                <div className="agentic-empty-briefs">
+                  <p className="agentic-empty-note">
+                    No compliance briefs saved yet. Run a check in <strong>Ask Agents</strong> and click{' '}
+                    <strong>Save Brief</strong> to test write confirmation.
+                  </p>
+                </div>
+              ) : (
+                <ul className="agentic-brief-list">
+                  {briefs.map((brief) => (
+                    <li key={brief.id} className="agentic-brief-item">
+                      <div className="agentic-brief-top">
+                        <span
+                          className={`agentic-badge ${
+                            brief.verdict === 'PASS'
+                              ? 'badge-ok'
+                              : brief.verdict === 'WARN'
+                                ? 'badge-warn'
+                                : 'badge-fail'
+                          }`}
+                        >
+                          {brief.verdict}
+                        </span>
+                        <strong className="agentic-brief-target">{brief.target}</strong>
+                        <time className="mono tabular">{formatShortTime(brief.savedAt)}</time>
+                      </div>
+                      <p className="agentic-brief-summary">{brief.summary}</p>
+                      <div className="agentic-brief-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleExportBrief(brief)}
+                        >
+                          Export .md
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-soft"
+                          onClick={() => handleDeleteBrief(brief.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Full Execution Trace */}
+          <div className="panel-card">
+            <div className="agentic-section-head">
+              <div>
+                <h3>Full Execution Trace</h3>
                 <p>{traceEvents.length} recorded event(s)</p>
               </div>
               {traceEvents.length > 0 && (
@@ -1376,7 +1844,7 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
                   className="btn btn-sm"
                   onClick={() => setTraceEvents([])}
                 >
-                  Clear
+                  Clear Trace
                 </button>
               )}
             </div>
@@ -1384,181 +1852,17 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
             <div className="agentic-trace-list">
               {traceEvents.length === 0 ? (
                 <p className="agentic-empty-note">
-                  Run a demo prompt or invoke a peer to inspect live <code>sly_data</code>{' '}
-                  boundaries, router locks, and tool receipts.
+                  Run a prompt in <strong>Ask Agents</strong> or call a peer in{' '}
+                  <strong>Connect Peer</strong> to inspect live <code>sly_data</code> boundaries and
+                  router-locked calls.
                 </p>
               ) : (
-                traceEvents.map((ev) => {
-                  const slyDiff =
-                    ev.kind === 'sly_data_boundary' ? extractSlyDiff(ev.detail) : null;
-                  return (
-                    <div key={ev.id} className={`agentic-trace-item kind-${ev.kind}`}>
-                      <div className="agentic-trace-top">
-                        <span className={`agentic-trace-badge badge-${ev.kind}`}>
-                          {ev.kind}
-                        </span>
-                        <time className="mono tabular">{formatShortTime(ev.timestamp)}</time>
-                      </div>
-
-                      {ev.kind === 'sly_data_boundary' && slyDiff && (
-                        <div className="agentic-trace-body">
-                          <div className="agentic-trace-line">
-                            <span>
-                              {String(ev.detail.direction || 'downstream')} &rarr;{' '}
-                              <code>
-                                {String(
-                                  ev.detail.targetPeer ||
-                                    ev.detail.targetAgent ||
-                                    ev.detail.agent ||
-                                    'boundary'
-                                )}
-                              </code>
-                            </span>
-                          </div>
-                          <div className="agentic-key-pills">
-                            {slyDiff.allowed.length > 0 ? (
-                              slyDiff.allowed.map((k) => (
-                                <span key={`allow-${k}`} className="sly-pill is-allowed">
-                                  Allowed: {k}
-                                </span>
-                              ))
-                            ) : (
-                              <span className="sly-pill is-neutral">Allowed: none</span>
-                            )}
-                            {slyDiff.stripped.map((k) => (
-                              <span key={`strip-${k}`} className="sly-pill is-stripped">
-                                Stripped: {k}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {ev.kind === 'remote_call' && (
-                        <div className="agentic-trace-body">
-                          <div className="agentic-trace-line">
-                            Peer <code>{String(ev.detail.network || '')}</code> at{' '}
-                            <code>{String(ev.detail.peerOrigin || '')}</code>
-                          </div>
-                          <div className="agentic-key-pills">
-                            <span className="sly-pill is-allowed">
-                              Locked Router: {String(ev.detail.callerRouterUsed || '')}
-                            </span>
-                            {ev.detail.peerManifestDeclaredRouterIgnored ? (
-                              <span className="sly-pill is-stripped">
-                                Ignored Peer Router:{' '}
-                                {String(ev.detail.peerManifestDeclaredRouterIgnored)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                      )}
-
-                      {ev.kind === 'tool' && (
-                        <div className="agentic-trace-body">
-                          <code>{String(ev.detail.caller || '')}</code> &rarr;{' '}
-                          <code>{String(ev.detail.tool || '')}</code>
-                        </div>
-                      )}
-
-                      {ev.kind === 'agent' && (
-                        <div className="agentic-trace-body">
-                          Agent <code>{String(ev.detail.agent || '')}</code> (depth{' '}
-                          {String(ev.detail.depth ?? 1)})
-                        </div>
-                      )}
-
-                      {ev.kind === 'consent' && (
-                        <div className="agentic-trace-body">
-                          Consent for <code>{String(ev.detail.peerOrigin || '')}</code>:{' '}
-                          <strong>{String(ev.detail.decision || '')}</strong>
-                        </div>
-                      )}
-
-                      {ev.kind === 'compile' && (
-                        <div className="agentic-trace-body">
-                          Compiled <code>{String(ev.detail.network || '')}</code> (front:{' '}
-                          <code>{String(ev.detail.frontMan || '')}</code>)
-                        </div>
-                      )}
-
-                      {ev.kind === 'error' && (
-                        <div className="agentic-trace-body is-error-text">
-                          {String(ev.detail.message || ev.detail.stage || 'Error')}
-                        </div>
-                      )}
-
-                      <details className="agentic-trace-raw">
-                        <summary>Raw JSON</summary>
-                        <pre className="mono">{JSON.stringify(ev.detail, null, 2)}</pre>
-                      </details>
-                    </div>
-                  );
-                })
+                traceEvents.map((ev) => <TraceEventCard key={ev.id} ev={ev} />)
               )}
             </div>
           </div>
-
-          {/* Saved Compliance Briefs */}
-          <div className="panel-card agentic-briefs-card">
-            <div className="agentic-section-head">
-              <div>
-                <h3>Saved Compliance Briefs</h3>
-                <p>
-                  Origin-scoped redacted receipts (<code>{COMPLIANCE_BRIEF_STORAGE_KEY}</code>).
-                </p>
-              </div>
-              <span className="agentic-count-pill tabular">{briefs.length}</span>
-            </div>
-
-            {briefs.length === 0 ? (
-              <p className="agentic-empty-note">
-                No compliance briefs saved yet. Click <strong>Save Redacted Compliance Brief</strong>{' '}
-                to test the write-confirmation modal.
-              </p>
-            ) : (
-              <ul className="agentic-brief-list">
-                {briefs.map((brief) => (
-                  <li key={brief.id} className="agentic-brief-item">
-                    <div className="agentic-brief-top">
-                      <span
-                        className={`agentic-badge ${
-                          brief.verdict === 'PASS'
-                            ? 'badge-ok'
-                            : brief.verdict === 'WARN'
-                              ? 'badge-warn'
-                              : 'badge-fail'
-                        }`}
-                      >
-                        {brief.verdict}
-                      </span>
-                      <strong className="agentic-brief-target">{brief.target}</strong>
-                      <time className="mono tabular">{formatShortTime(brief.savedAt)}</time>
-                    </div>
-                    <p className="agentic-brief-summary">{brief.summary}</p>
-                    <div className="agentic-brief-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => handleExportBrief(brief)}
-                      >
-                        Export .md
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger-soft"
-                        onClick={() => handleDeleteBrief(brief.id)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
         </div>
-      </div>
+      )}
 
       {/* Deadlock-Free Peer Consent Modal */}
       {consentModal && (
@@ -1610,15 +1914,15 @@ export function AgenticWebPanel({ activeDocumentText, modelFactory }: AgenticWeb
                   {consentModal.request.allowedSlyKeys.length > 0 ? (
                     consentModal.request.allowedSlyKeys.map((k) => (
                       <span key={`c-allow-${k}`} className="sly-pill is-allowed">
-                        Allowed: {k}
+                        Shared: {k}
                       </span>
                     ))
                   ) : (
-                    <span className="sly-pill is-neutral">Allowed: none</span>
+                    <span className="sly-pill is-neutral">Shared: none</span>
                   )}
                   {consentModal.strippedSlyKeys.map((k) => (
                     <span key={`c-strip-${k}`} className="sly-pill is-stripped">
-                      Stripped: {k}
+                      Blocked: {k}
                     </span>
                   ))}
                 </div>

@@ -2373,7 +2373,7 @@ function render(shadow: ShadowRoot): void {
       </div>`
       }
       <div class="le-drawer-footer">
-        <a class="le-web-link" href="https://build-hybrid-ai.vercel.app" target="_blank" rel="noopener noreferrer">Scan PDF / Sign on Web ↗</a>
+        <a class="le-web-link" href="https://legalease-agentic.nuelbuilds.dev" target="_blank" rel="noopener noreferrer">Scan PDF / Sign on Web ↗</a>
       </div>
     </div>
   `;
@@ -4446,7 +4446,7 @@ function init(): void {
 }
 
 const isTrustedWebAppOrigin = (origin: string): boolean =>
-  origin === 'https://build-hybrid-ai.vercel.app' ||
+  origin === 'https://legalease-agentic.nuelbuilds.dev' ||
   origin === 'https://localshield.nuelbuilds.dev' ||
   /^http:\/\/localhost(?::\d+)?$/i.test(origin);
 
