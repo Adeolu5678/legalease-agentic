@@ -231,6 +231,57 @@ export class LlmClient {
 
     if (input.agentName === "legal_concierge") {
       const urlMatch = lastUser.match(/https?:\/\/[^\s"'<>]+/i);
+      const priorContext = extractPriorAuditContext(input.messages, lastUser);
+      const isFreshContract = looksLikeContractPayload(lastUser);
+
+      const wantsSave =
+        /\b(save|persist)\b/i.test(lastUser) &&
+        (/\b(brief|report|audit|summary)\b/i.test(lastUser) || lower.includes("save"));
+
+      const isFollowUpSaveOnly =
+        wantsSave &&
+        !isFreshContract &&
+        lastUser.length < 220 &&
+        Boolean(priorContext.priorAuditReport) &&
+        !urlMatch;
+
+      if (
+        isFollowUpSaveOnly &&
+        toolNames.has("website_save_compliance_brief") &&
+        !calledTools.has("website_save_compliance_brief")
+      ) {
+        const extracted = extractBriefFromPriorReport(priorContext.priorAuditReport || "");
+        return makeCall("website_save_compliance_brief", extracted);
+      }
+
+      const isFollowUpQuestion =
+        Boolean(priorContext.priorContractText || priorContext.priorAuditReport) &&
+        !isFreshContract &&
+        !urlMatch &&
+        lastUser.length < 260 &&
+        (/\b(why|explain|what does|what is|how should|how do|section|clause|risky|rewrite|negotiate|redline|safer|fix|biggest|worst|mean|impact|change|counter)\b/i.test(
+          lastUser
+        ) ||
+          lastUser.trim().endsWith("?"));
+
+      if (
+        isFollowUpQuestion &&
+        toolNames.has("redline_negotiator") &&
+        !calledTools.has("redline_negotiator")
+      ) {
+        const wantsRewrite = /\b(rewrite|negotiate|redline|safer|counter|draft|fix|reword|propose)\b/i.test(
+          lastUser
+        );
+        const targetClause = selectRelevantClauseFromContext(
+          lastUser,
+          priorContext.priorContractText || "",
+          priorContext.priorAuditReport || ""
+        );
+        return makeCall("redline_negotiator", {
+          clauseText: targetClause,
+          mode: wantsRewrite ? "negotiate" : "explain",
+        });
+      }
 
       const wantsConformance =
         lower.includes("conformance") ||
@@ -254,36 +305,37 @@ export class LlmClient {
         /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/.test(lastUser) ||
         /\bsk-[A-Za-z0-9_-]{16,}\b/.test(lastUser);
 
-      const wantsAnalysis =
-        lower.includes("analyze") ||
-        lower.includes("contract") ||
-        lower.includes("clause") ||
-        lower.includes("risk") ||
-        lower.includes("indemn") ||
-        lower.includes("liability") ||
-        lower.includes("auto-renew") ||
-        lower.includes("arbitration") ||
-        lower.includes("train") ||
-        lower.includes("nda") ||
-        lower.includes("msa") ||
-        lower.includes("agreement");
-
       const wantsExplain =
-        lower.includes("explain") &&
+        (lower.includes("explain") || lower.includes("plain english")) &&
         !lower.includes("negotiate") &&
-        !lower.includes("redline");
+        !lower.includes("redline") &&
+        !lower.includes("rewrite");
 
       const wantsNegotiate =
         lower.includes("negotiate") ||
         lower.includes("redline") ||
         lower.includes("counter-proposal") ||
         lower.includes("counterproposal") ||
+        lower.includes("rewrite") ||
         wantsExplain;
 
-      const wantsSave =
-        lower.includes("save") ||
-        lower.includes("brief") ||
-        lower.includes("persist");
+      const wantsAnalysis =
+        !isFollowUpQuestion &&
+        (lower.includes("analyze") ||
+          lower.includes("audit") ||
+          isFreshContract ||
+          (!wantsNegotiate &&
+            (lower.includes("contract") ||
+              lower.includes("clause") ||
+              lower.includes("risk") ||
+              lower.includes("indemn") ||
+              lower.includes("liability") ||
+              lower.includes("auto-renew") ||
+              lower.includes("arbitration") ||
+              lower.includes("train") ||
+              lower.includes("nda") ||
+              lower.includes("msa") ||
+              lower.includes("agreement"))));
 
       if (
         wantsPii &&
@@ -596,7 +648,7 @@ function formatLegalConciergeReport(toolResults: ChatMessage[]): string {
         `| PII Vault Redaction | ${totalMasked > 0 ? "REDACTED" : "CLEAN"} | ${totalMasked} sensitive item(s) masked (${vaultKeys.length} unique tokens) |`
       );
       sections.push(
-        `#### PII Vault Guardian\n\n- **Total Masked:** ${totalMasked}\n- **Vault Tokens:** ${vaultKeys.length > 0 ? vaultKeys.map((k) => `\`${String(k)}\``).join(", ") : "None"}\n- **Redacted Preview:** ${String(parsed.redactedText || "").slice(0, 240)}`
+        `#### PII Vault Guardian\n\n- **Total Masked:** ${totalMasked}\n- **Vault Tokens:** ${vaultKeys.length > 0 ? vaultKeys.map((k) => `\`${String(k)}\``).join(", ") : "None"}\n- **Redacted Preview:** ${truncateAtWordBoundary(String(parsed.redactedText || ""), 240)}`
       );
       continue;
     }
@@ -629,10 +681,20 @@ function formatLegalConciergeReport(toolResults: ChatMessage[]): string {
             `- **[${String(c.severity || "medium").toUpperCase()}] ${String(c.title || "Clause")}** (${String(c.category || "General")}): ${String(c.rationale || "")} *Redline:* ${String(c.redlineProposal || "")}`
         );
 
+      const crossFindings = Array.isArray(parsed.crossClauseFindings)
+        ? (parsed.crossClauseFindings as Array<Record<string, unknown>>)
+        : [];
+      const crossLines = crossFindings.map(
+        (f) =>
+          `- **${String(f.title || "Compound Risk")}:** ${String(f.impact || "")}${
+            f.negotiationMove ? ` *Fix:* ${String(f.negotiationMove)}` : ""
+          }`
+      );
+
       sections.push(
         `#### Clause Risk Analysis (${risk} — ${score}/100)\n\n${String(parsed.summary || "")}\n\n${
           clauseLines.length > 0 ? clauseLines.join("\n") : "- No high-risk clauses detected."
-        }`
+        }${crossLines.length > 0 ? `\n\n**Cross-Clause Compound Risks:**\n${crossLines.join("\n")}` : ""}`
       );
       continue;
     }
@@ -682,6 +744,19 @@ function formatLegalConciergeReport(toolResults: ChatMessage[]): string {
     sections.push(`#### ${toolLabel}\n\n\`\`\`json\n${JSON.stringify(parsed, null, 2)}\n\`\`\``);
   }
 
+  if (toolResults.length === 1) {
+    const onlyParsed = extractEmbeddedPayload(toolResults[0].content);
+    if (onlyParsed?.tool === "explain_clause") {
+      return sections.join("\n\n");
+    }
+    if (onlyParsed?.tool === "negotiate_clause") {
+      return sections.join("\n\n");
+    }
+    if (typeof onlyParsed?.status === "string" && "requestId" in onlyParsed) {
+      return sections.join("\n\n");
+    }
+  }
+
   const summaryTable =
     tableRows.length > 0
       ? `| Check | Verdict | Evidence |\n|---|---|---|\n${tableRows.join("\n")}`
@@ -694,4 +769,150 @@ function formatLegalConciergeReport(toolResults: ChatMessage[]): string {
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+function truncateAtWordBoundary(raw: string, maxLen: number): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace > Math.floor(maxLen * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,;:\-]+$/, "").trim()}…`;
+}
+
+function looksLikeContractPayload(text: string): boolean {
+  if (text.length >= 260) return true;
+  const sectionMatches = text.match(/\bsection\s+\d+(?:\.\d+)?/gi) || [];
+  if (sectionMatches.length >= 2) return true;
+  if (/\b(shall indemnify|grants vendor|automatically renew|aggregate liability|binding arbitration)\b/i.test(text) && text.length >= 90) {
+    return true;
+  }
+  return false;
+}
+
+function extractPriorAuditContext(
+  messages: ChatMessage[],
+  currentUserText: string
+): { priorContractText: string; priorAuditReport: string } {
+  let priorContractText = "";
+  let priorAuditReport = "";
+  let skippedCurrentUser = false;
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role === "user") {
+      if (!skippedCurrentUser && msg.content === currentUserText) {
+        skippedCurrentUser = true;
+        continue;
+      }
+      if (!priorContractText && looksLikeContractPayload(msg.content)) {
+        priorContractText = msg.content;
+      }
+    } else if (msg.role === "assistant" && msg.content) {
+      if (
+        !priorAuditReport &&
+        (msg.content.includes("Clause Risk Analysis") ||
+          msg.content.includes("Contract Risk Analysis"))
+      ) {
+        priorAuditReport = msg.content;
+      }
+    }
+    if (priorContractText && priorAuditReport) break;
+  }
+
+  return { priorContractText, priorAuditReport };
+}
+
+function selectRelevantClauseFromContext(
+  question: string,
+  priorContractText: string,
+  priorAuditReport: string
+): string {
+  const qLower = question.toLowerCase();
+  const lines = priorContractText
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 15);
+
+  // 1. Direct section number reference (e.g. "Section 9.1", "Section 9", "7.2", "11.4")
+  const secMatch = question.match(/\b(?:section|sec\.?|clause)\s*(\d+(?:\.\d+)?)\b/i) ||
+    question.match(/\b(\d+\.\d+)\b/);
+  if (secMatch && lines.length > 0) {
+    const secNum = secMatch[1];
+    const exactLine = lines.find((line) =>
+      new RegExp(`\\b(?:section\\s+)?${secNum.replace(".", "\\.")}(?:\\b|\\.)`, "i").test(line)
+    );
+    if (exactLine) return exactLine;
+  }
+
+  // 2. Topic keyword matching against prior contract lines
+  const topicMatchers: Array<{ q: RegExp; line: RegExp }> = [
+    { q: /\b(ai|train|model|data|license|perpetual)\b/i, line: /\b(train|ai|model|customer data|perpetual|irrevocable)\b/i },
+    { q: /\b(liabilit|indemn|cap|damages|unlimited)\b/i, line: /\b(indemnif|liability|without limit|cap|consequential)\b/i },
+    { q: /\b(renew|auto-renew|cancel|notice|expir|term)\b/i, line: /\b(renew|evergreen|prior to expiration|notice)\b/i },
+    { q: /\b(arbitrat|class action|dispute|venue)\b/i, line: /\b(arbitrat|class action|jury|venue)\b/i },
+    { q: /\b(breach|security|gdpr|notify|incident)\b/i, line: /\b(breach|notify|incident|30 days)\b/i },
+  ];
+
+  for (const matcher of topicMatchers) {
+    if (matcher.q.test(qLower)) {
+      const matchedLine = lines.find((line) => matcher.line.test(line));
+      if (matchedLine) return matchedLine;
+    }
+  }
+
+  // 3. Fallback: pick the highest-risk clause line from the prior contract, or full contract text
+  const highSignalLine = lines.find((line) =>
+    /\b(indemnif|without limit|unlimited liability|train|perpetual|auto-renew|automatically renew|binding arbitration)\b/i.test(
+      line
+    )
+  );
+  if (highSignalLine) return highSignalLine;
+
+  if (priorContractText.trim().length >= 10) {
+    return priorContractText.slice(0, 3000);
+  }
+  return priorAuditReport.slice(0, 1200) || question;
+}
+
+function extractBriefFromPriorReport(reportText: string): {
+  target: string;
+  verdict: "PASS" | "WARN" | "FAIL";
+  summary: string;
+} {
+  const upper = reportText.toUpperCase();
+  const verdict: "PASS" | "WARN" | "FAIL" =
+    upper.includes("CRITICAL RISK") || upper.includes("HIGH RISK") || upper.includes("NON-CONFORMING")
+      ? "FAIL"
+      : upper.includes("MODERATE RISK") || upper.includes("MEDIUM RISK")
+        ? "WARN"
+        : "PASS";
+
+  const scoreMatch = reportText.match(/Score\s+(\d+\/100)/i);
+  const clauseMatch = reportText.match(/(\d+)\s+clause\(s\)\s+flagged/i);
+  const piiMatch = reportText.match(/(\d+)\s+PII\s+masked/i);
+
+  const flaggedTitles = [...reportText.matchAll(/- \*\*\[[A-Z]+\]\s+([^*]+)\*\*/g)]
+    .map((m) => m[1].trim())
+    .slice(0, 4);
+
+  const parts: string[] = [];
+  if (upper.includes("CRITICAL RISK")) parts.push("Critical Risk");
+  else if (upper.includes("HIGH RISK")) parts.push("High Risk");
+  else if (upper.includes("MODERATE RISK")) parts.push("Moderate Risk");
+  else if (upper.includes("LOW RISK")) parts.push("Low Risk");
+
+  if (scoreMatch) parts.push(`Score ${scoreMatch[1]}`);
+  if (clauseMatch) parts.push(`${clauseMatch[1]} flagged clause(s)`);
+  if (piiMatch) parts.push(`${piiMatch[1]} PII item(s) masked locally`);
+  if (flaggedTitles.length > 0) parts.push(`Flagged: ${flaggedTitles.join("; ")}`);
+
+  return {
+    target: "Contract Risk Audit",
+    verdict,
+    summary:
+      parts.length > 0
+        ? `${parts.join(" · ")}. Zero raw PII stored.`
+        : "Redacted LegalEase compliance audit brief saved locally.",
+  };
 }

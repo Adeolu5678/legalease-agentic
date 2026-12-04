@@ -180,6 +180,13 @@ export function createLegalEaseSiteActions(
           clauseCount: analysis.clauses.length,
           highRiskCount,
           complianceFlags: analysis.complianceFlags.slice(0, 12),
+          crossClauseFindings: analysis.crossClauseFindings.map((f) => ({
+            id: f.id,
+            title: f.title,
+            involvedClauses: f.involvedClauses,
+            impact: f.impact,
+            negotiationMove: f.negotiationMove,
+          })),
           clauses: analysis.clauses.slice(0, 10).map((c) => ({
             id: c.id,
             title: c.title,
@@ -241,12 +248,37 @@ export function createLegalEaseSiteActions(
             ? args.objective.trim()
             : "Draft a balanced commercial counter-proposal with mutual liability caps and clear notice timelines.";
 
+        const useLive = Boolean(options.useLiveNegotiation && options.modelFactory);
+        if (!useLive) {
+          const cleanExcerpt = clause.excerpt.replace(/\s+/g, " ").trim();
+          const counterProposal = [
+            `**Clause Reviewed:** ${clause.title} (${clause.category} · ${clause.severity.toUpperCase()})`,
+            cleanExcerpt ? `> "${cleanExcerpt}"` : "",
+            `**Why push back:** ${clause.rationale}`,
+            `**Suggested safer wording:** ${clause.redlineProposal}`,
+            `**Talking point to send:** "We're aligned on moving forward, but we need this section to be balanced and mutual—specifically: ${clause.redlineProposal}"`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          return {
+            ok: true,
+            mode: "negotiate",
+            clauseTitle: clause.title,
+            severity: clause.severity,
+            totalMasked: redaction.totalMasked,
+            counterProposal,
+            baselineRedline: clause.redlineProposal,
+            inferenceSource: "local_heuristic",
+          };
+        }
+
         const reply = await negotiateClauseTurn({
           clause,
           redactedDocumentContext: redaction.redactedText,
           isOnline: Boolean(options.useLiveNegotiation),
           chromeNanoAvailability: "unavailable",
-          useSimulatedSandbox: !options.useLiveNegotiation || !options.modelFactory,
+          useSimulatedSandbox: false,
           modelFactory: options.modelFactory,
           userMessage: objective,
           signal,
@@ -297,12 +329,35 @@ export function createLegalEaseSiteActions(
           typeof args.title === "string" ? args.title : undefined
         );
 
+        const useLive = Boolean(options.useLiveNegotiation && options.modelFactory);
+        if (!useLive) {
+          const cleanExcerpt = clause.excerpt.replace(/\s+/g, " ").trim();
+          const explanation = [
+            `**${clause.title}** (${clause.category} · ${clause.severity.toUpperCase()} Risk)`,
+            cleanExcerpt ? `> "${cleanExcerpt}"` : "",
+            `**What this means in plain English:** ${clause.rationale}`,
+            `**What to ask for before signing:** ${clause.redlineProposal}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          return {
+            ok: true,
+            mode: "explain",
+            clauseTitle: clause.title,
+            severity: clause.severity,
+            totalMasked: redaction.totalMasked,
+            explanation,
+            inferenceSource: "local_heuristic",
+          };
+        }
+
         const reply = await negotiateClauseTurn({
           clause,
           redactedDocumentContext: redaction.redactedText,
           isOnline: Boolean(options.useLiveNegotiation),
           chromeNanoAvailability: "unavailable",
-          useSimulatedSandbox: !options.useLiveNegotiation || !options.modelFactory,
+          useSimulatedSandbox: false,
           modelFactory: options.modelFactory,
           userMessage:
             "Explain this clause in plain English, highlighting practical business impact and what to watch out for before signing.",

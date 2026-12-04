@@ -78,6 +78,15 @@
       ]
     },
     {
+      "source": "/peers/.well-known/(.*)",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET, HEAD, OPTIONS" },
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type" },
+        { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+      ]
+    },
+    {
       "source": "/peers/(.*)",
       "headers": [
         { "key": "Access-Control-Allow-Origin", "value": "*" },

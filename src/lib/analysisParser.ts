@@ -870,10 +870,10 @@ export function analyzeDocumentHeuristically(
       clauses.length > 0
         ? `Detected ${clauses.length} high-signal risk clause(s) locally with zero outbound data leakage. ${
             crossClauseFindings.length > 0
-              ? `Identified ${crossClauseFindings.length} cross-clause compound risk(s).`
+              ? `Identified ${crossClauseFindings.length} cross-clause compound risk(s): ${crossClauseFindings.map((f) => f.title).join('; ')}.`
               : 'Review redline counter-proposals before execution.'
           }`
-        : 'No common high-severity trap patterns detected by local heuristic scan; run deep AI review for nuanced obligations.',
+        : 'No common high-severity trap patterns detected by local heuristic scan. Ask a follow-up question about any specific section or connect a live model in Network & Router for deeper nuance.',
     clauses,
     crossClauseFindings,
     complianceFlags: Array.from(complianceSet)

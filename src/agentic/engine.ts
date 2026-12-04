@@ -222,6 +222,40 @@ export class OpenAgenticEngine {
     this.consentDecisions.clear();
   }
 
+  async invokeSiteAction(
+    actionName: string,
+    args: Record<string, unknown>
+  ): Promise<{ receipt: Awaited<ReturnType<ActionRegistry["invoke"]>>; trace: TraceEvent[] }> {
+    if (!this.top) await this.loadTop();
+    const top = this.top!;
+    const startIdx = this.traceLog.length;
+    const requestId = `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    this.emit("tool", {
+      network: top.networkName,
+      caller: top.frontMan,
+      tool: `website_${actionName}`,
+      argsPreview: JSON.stringify(args).slice(0, 140),
+    });
+
+    const receipt = await this.actions.invoke(
+      { base: top.base, network: top.networkName },
+      actionName,
+      args,
+      requestId,
+      async (items) => {
+        this.emit("action_confirm", { items });
+        return this.onActionConfirm(items);
+      },
+      normOrigin(this.originUrl)
+    );
+
+    return {
+      receipt,
+      trace: this.traceLog.slice(startIdx),
+    };
+  }
+
   async runPeerQuery(
     peerUrl: string,
     requestText: string,
@@ -520,7 +554,7 @@ export class OpenAgenticEngine {
       messages.push({ role: "system", content: spec.instructions });
     }
     if (isTopFront && this.history.length > 0) {
-      for (const h of this.history.slice(-6)) {
+      for (const h of this.history.slice(-10)) {
         messages.push({ role: h.role, content: h.content });
       }
     }
@@ -762,7 +796,12 @@ export class OpenAgenticEngine {
           requestId,
           async (items) => {
             this.emit("action_confirm", { items });
-            return this.onActionConfirm(items);
+            const waitStart = Date.now();
+            try {
+              return await this.onActionConfirm(items);
+            } finally {
+              budget.deadline += Date.now() - waitStart;
+            }
           },
           normOrigin(this.originUrl)
         );
@@ -807,7 +846,12 @@ export class OpenAgenticEngine {
             requestId,
             async (items) => {
               this.emit("action_confirm", { items });
-              return this.onActionConfirm(items);
+              const waitStart = Date.now();
+              try {
+                return await this.onActionConfirm(items);
+              } finally {
+                budget.deadline += Date.now() - waitStart;
+              }
             },
             normOrigin(this.originUrl)
           );
@@ -852,11 +896,16 @@ export class OpenAgenticEngine {
     if (linkSlots.has(toolName)) {
       targetRef = this.getStoredLink(node, toolName);
       if (!targetRef && this.onLinkRequired) {
-        targetRef = await this.onLinkRequired({
-          reference: toolName,
-          sourceNetwork: node.networkName,
-          sourceOrigin: node.base,
-        });
+        const waitStart = Date.now();
+        try {
+          targetRef = await this.onLinkRequired({
+            reference: toolName,
+            sourceNetwork: node.networkName,
+            sourceOrigin: node.base,
+          });
+        } finally {
+          budget.deadline += Date.now() - waitStart;
+        }
         if (targetRef) {
           targetRef = this.bindLocalLink(toolName, targetRef, node);
         }
@@ -960,14 +1009,20 @@ export class OpenAgenticEngine {
     });
 
     if (this.consentDecisions.get(parsed.origin) !== "always" && this.onConsent) {
-      const decision = await this.onConsent({
-        peerOrigin: parsed.origin,
-        peerUrl: parsed.url,
-        networkName: parsed.networkName,
-        purpose: `Load and execute peer network '${parsed.networkName}' inside your browser.`,
-        requestPreview: requestText.slice(0, 140),
-        allowedSlyKeys: Object.keys(forwardedSly),
-      });
+      const waitStart = Date.now();
+      let decision: ConsentDecision;
+      try {
+        decision = await this.onConsent({
+          peerOrigin: parsed.origin,
+          peerUrl: parsed.url,
+          networkName: parsed.networkName,
+          purpose: `Load and execute peer network '${parsed.networkName}' inside your browser.`,
+          requestPreview: requestText.slice(0, 140),
+          allowedSlyKeys: Object.keys(forwardedSly),
+        });
+      } finally {
+        budget.deadline += Date.now() - waitStart;
+      }
       this.emit("consent", {
         peerOrigin: parsed.origin,
         networkName: parsed.networkName,

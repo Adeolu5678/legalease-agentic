@@ -1,0 +1,24 @@
+{
+  "name": "LegalEase Compliance Verifier",
+  "description": "Independent Open Agentic Web MVP Profile 0.3 peer compliance verification node for LegalEase that proves caller-locked router enforcement and sly_data zero-PII boundary stripping.",
+  "url": "https://legalease-agentic.nuelbuilds.dev/peers/",
+  "version": "0.3.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "peer-compliance-verification",
+      "name": "Peer Compliance & Router-Lock Verification",
+      "description": "Verifies compliance posture, caller-locked router enforcement, and sly_data PII boundary isolation without receiving raw PII or caller API keys."
+    }
+  ]
+}

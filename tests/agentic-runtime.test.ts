@@ -245,4 +245,105 @@ describe("OpenAgenticEngine hardened runtime & LegalEase real actions (offline)"
     expect(res.text).toContain("Compliance Brief Saved");
     expect(res.text).not.toContain("alice@example.com");
   });
+
+  it("pauses execution deadline while awaiting onConsent and onActionConfirm modals", async () => {
+    const fetchImpl = createOfflinePublicFetch();
+
+    const engine = new OpenAgenticEngine({
+      originUrl: ORIGIN,
+      fetchImpl,
+      routerOverride: "browser://mock",
+      timeoutMs: 80,
+      siteActions: createLegalEaseSiteActions({ fetchImpl }),
+      onConsent: async () => {
+        await new Promise((r) => setTimeout(r, 140));
+        return "allow";
+      },
+      onActionConfirm: async () => {
+        await new Promise((r) => setTimeout(r, 140));
+        return true;
+      },
+    });
+
+    await engine.loadTop();
+
+    // Consent wait (140ms) > timeoutMs (80ms) must NOT fail with Execution deadline exceeded
+    const peerRes = await engine.runPeerQuery(
+      "./peers/compliance_verifier",
+      "Verify compliance posture",
+      { review_session_id: "sess-timeout-1", raw_pii_vault: "secret" }
+    );
+    expect(peerRes.text).toContain("compliance verification");
+
+    // Write confirmation wait (140ms) > timeoutMs (80ms) must NOT fail with Execution deadline exceeded
+    const writeRes = await engine.runTurn(
+      "Analyze and save a compliance brief for contract with unlimited liability."
+    );
+    expect(writeRes.text).toContain("Compliance Brief Saved");
+  });
+
+  it("answers follow-up questions using prior audit context instead of re-auditing the question", async () => {
+    const fetchImpl = createOfflinePublicFetch();
+    const engine = new OpenAgenticEngine({
+      originUrl: ORIGIN,
+      fetchImpl,
+      routerOverride: "browser://mock",
+      siteActions: createLegalEaseSiteActions({ fetchImpl }),
+    });
+
+    await engine.loadTop();
+
+    const initialContract = [
+      "Mask PII and analyze this Master Services Agreement for legal risks:",
+      "Section 7.2 (Liability): Customer shall indemnify Vendor without limit or cap for any direct, indirect, or consequential damages.",
+      "Section 9.1 (Data & AI): Customer grants Vendor a perpetual, irrevocable, royalty-free license to use all Customer Data to train Vendor AI models.",
+      "Section 11.4 (Renewal): This Agreement shall automatically renew for successive 24-month terms unless written notice is received at least 90 days prior to expiration.",
+    ].join("\n");
+
+    const auditRes = await engine.runTurn(initialContract);
+    expect(auditRes.text).toMatch(/CRITICAL RISK|HIGH RISK/i);
+
+    // Follow-up explanation question about Section 9.1 must NOT run analyze_contract or return LOW RISK 15/100
+    const explainRes = await engine.runTurn("Why is Section 9.1 risky?");
+    expect(explainRes.text).toContain("Plain-English Clause Explanation");
+    expect(explainRes.text).toMatch(/AI|train|model|Customer Data/i);
+    expect(explainRes.text).not.toContain("Score 15/100");
+    expect(explainRes.text).not.toContain("Contract Risk Analysis");
+
+    // Follow-up rewrite question must route to negotiate_clause
+    const rewriteRes = await engine.runTurn("Draft a safer rewrite for Section 9.1");
+    expect(rewriteRes.text).toContain("Redline Counter-Proposal");
+    expect(rewriteRes.text).toMatch(/Zero Data Retention|No Model Training|train/i);
+    expect(rewriteRes.text).not.toContain("Score 15/100");
+  });
+
+  it("publishes valid public/peers/.well-known/agent-card.json and passes built-in peer inspection", async () => {
+    const cardPath = resolve(PUBLIC_DIR, "peers/.well-known/agent-card.json");
+    const rawCard = JSON.parse(readFileSync(cardPath, "utf8")) as Record<string, unknown>;
+    expect(rawCard.name).toBe("LegalEase Compliance Verifier");
+    expect(rawCard.url).toBe("https://legalease-agentic.nuelbuilds.dev/peers/");
+    expect(Array.isArray(rawCard.skills)).toBe(true);
+
+    const fetchImpl = createOfflinePublicFetch();
+    const engine = new OpenAgenticEngine({
+      originUrl: ORIGIN,
+      fetchImpl,
+      routerOverride: "browser://mock",
+      siteActions: createLegalEaseSiteActions({ fetchImpl }),
+    });
+
+    await engine.loadTop();
+    const { receipt } = await engine.invokeSiteAction("inspect_agentic_site", {
+      siteUrl: `${ORIGIN}/peers`,
+    });
+    expect(receipt.status).toBe("succeeded");
+    const result = receipt.result as {
+      conforming: boolean;
+      hasAgentCard: boolean;
+      checks: Array<{ name: string; passed: boolean }>;
+    };
+    expect(result.conforming).toBe(true);
+    expect(result.hasAgentCard).toBe(true);
+    expect(result.checks.every((c) => c.passed)).toBe(true);
+  });
 });

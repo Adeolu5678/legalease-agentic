@@ -1223,9 +1223,9 @@ export function App() {
 
   const statusLabel =
     chromeAvailability === "available"
-      ? "On-Device Ready"
+      ? "On-Device AI Ready"
       : useSimulatedSandbox || !runtimeStatus.configured
-        ? "Sandbox Ready"
+        ? "Local Privacy Active"
         : "Cloud Ready";
 
   const statusDotClass =
@@ -1234,6 +1234,13 @@ export function App() {
       : isOnline
         ? ""
         : "amber";
+
+  const hasUserDocument = Boolean(
+    ingestedMeta ||
+      ingestedSource ||
+      selectedSampleId === 'custom' ||
+      documentText !== SAMPLE_DOCUMENTS[0].content
+  );
 
   return (
     <div className="app-shell">
@@ -1275,9 +1282,10 @@ export function App() {
             className="status-pill"
             onClick={() => setDiagnosticsOpen((prev) => !prev)}
             aria-expanded={diagnosticsOpen}
+            title={offlineShellReady ? "Offline-ready app shell cached locally" : undefined}
           >
             <span className={`status-dot ${statusDotClass}`} />
-            <span>{statusLabel}{offlineShellReady ? " · Offline" : ""}</span>
+            <span>{statusLabel}{!isOnline ? " · Offline" : ""}</span>
           </button>
 
           <button
@@ -1826,6 +1834,7 @@ export function App() {
         <div hidden={workspaceMode !== 'agentic'}>
           <AgenticWebPanel
             activeDocumentText={documentText}
+            hasUserDocument={hasUserDocument}
             modelFactory={modelFactory}
           />
         </div>
