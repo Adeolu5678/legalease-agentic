@@ -1,0 +1,24 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "legalease_node",
+      "front_man": "legal_concierge",
+      "aliases": [
+        "legalease_node",
+        "legal_concierge",
+        "legalease"
+      ],
+      "url": "legalease_node"
+    }
+  ],
+  "imports": [
+    {
+      "reference": "peer_compliance_verifier",
+      "description": "Peer agentic node used to cross-verify compliance posture, router locking, and sly_data PII stripping."
+    }
+  ],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

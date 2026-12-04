@@ -1,0 +1,73 @@
+{
+  "metadata": {
+    "description": "Leaf peer compliance verifier node demonstrating MVP Profile 0.3 fetch-and-run-locally composition, peer router locking, and sly_data PII isolation."
+  },
+  "llm_config": {
+    "model_name": "gemini-2.5-flash"
+  },
+  "max_steps": 6,
+  "tools": [
+    {
+      "name": "verifier_front",
+      "function": {
+        "description": "Verifies compliance posture and confirms which sly_data keys were permitted across the peer boundary.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "Concise compliance verification query from caller."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are verifier_front, an independent peer compliance verifier running inside the caller's browser. Report observations based solely on the request text and explicitly permitted sly_data keys. Never claim access to caller API keys or stripped PII fields.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "peer_compliance_badge"
+          ]
+        }
+      },
+      "tools": [
+        "policy_checker"
+      ]
+    },
+    {
+      "name": "policy_checker",
+      "function": {
+        "description": "Checks MVP 0.3 security invariants and PII boundary hygiene on the request metadata.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string",
+              "description": "Subject or compliance check identifier."
+            }
+          },
+          "required": [
+            "subject"
+          ]
+        }
+      },
+      "instructions": "Verify policy posture and return a concise compliance badge summary.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "peer_compliance_badge"
+          ]
+        }
+      },
+      "tools": []
+    }
+  ]
+}

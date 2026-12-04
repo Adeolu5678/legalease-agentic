@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-extension/
+.env
+.env.local
+.env.*.local
+*.tsbuildinfo
+.DS_Store
+coverage/
+
+.vercel
+Session Handoff.md
+Submission Guide.md
+Video Handoff.md

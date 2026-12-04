@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LegalEase Action Bridge</title>
+</head>
+<body>
+  <script type="module">
+    import { getBridgeActions } from "./bridge-actions.js";
+
+    const MAX_PAYLOAD_BYTES = 65536;
+    const BAD_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+    const actions = new Map(getBridgeActions().map((a) => [a.name, a]));
+
+    function safeClone(value) {
+      const text = JSON.stringify(value);
+      if (text === undefined || text.length > MAX_PAYLOAD_BYTES) {
+        throw new Error("Bridge payload exceeds 64 KB limit.");
+      }
+      return JSON.parse(text, (key, val) => {
+        if (BAD_KEYS.has(key)) {
+          throw new Error(`Unsafe object key rejected: ${key}`);
+        }
+        return val;
+      });
+    }
+
+    function isOriginPermitted(action, callerOrigin) {
+      if (!callerOrigin || callerOrigin === window.location.origin) return true;
+      if (action.availability === "local-only") return false;
+      const allowed = Array.isArray(action.callerOrigins) ? action.callerOrigins : [];
+      return allowed.includes("*") || allowed.includes(callerOrigin);
+    }
+
+    window.addEventListener("message", async (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object" || msg.protocol !== "nsdeploy-bridge/v1") return;
+      const replyOrigin = event.origin === "null" ? "*" : event.origin;
+
+      if (msg.type === "list_actions") {
+        event.source?.postMessage(
+          {
+            protocol: "nsdeploy-bridge/v1",
+            id: msg.id,
+            actions: [...actions.values()].map(
+              ({ name, description, inputSchema, effect, availability }) => ({
+                name,
+                description,
+                inputSchema,
+                effect,
+                availability
+              })
+            )
+          },
+          replyOrigin
+        );
+        return;
+      }
+
+      if (msg.type === "invoke_action") {
+        const action = actions.get(msg.action);
+        if (!action) {
+          event.source?.postMessage(
+            {
+              protocol: "nsdeploy-bridge/v1",
+              id: msg.id,
+              ok: false,
+              error: `Unknown bridge action: ${String(msg.action || "")}`
+            },
+            replyOrigin
+          );
+          return;
+        }
+        if (!isOriginPermitted(action, event.origin)) {
+          event.source?.postMessage(
+            {
+              protocol: "nsdeploy-bridge/v1",
+              id: msg.id,
+              ok: false,
+              error: `Caller origin '${event.origin}' is not permitted for action '${action.name}'.`
+            },
+            replyOrigin
+          );
+          return;
+        }
+        try {
+          const safeArgs = safeClone(msg.arguments || {});
+          const rawResult = await action.execute(safeArgs, {
+            requestId: String(msg.requestId || msg.id || "")
+          });
+          const safeResult = safeClone(rawResult);
+          event.source?.postMessage(
+            {
+              protocol: "nsdeploy-bridge/v1",
+              id: msg.id,
+              ok: true,
+              result: safeResult
+            },
+            replyOrigin
+          );
+        } catch (err) {
+          event.source?.postMessage(
+            {
+              protocol: "nsdeploy-bridge/v1",
+              id: msg.id,
+              ok: false,
+              error: String(err?.message || err)
+            },
+            replyOrigin
+          );
+        }
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,217 @@
+{
+  "metadata": {
+    "description": "LegalEase Agentic Web Node: 4-specialist Neuro SAN contract review network with local PII vault redaction, deterministic clause risk analysis, redline negotiation, MVP Profile 0.3 conformance auditing, and consented peer compliance verification.",
+    "sample_queries": [
+      "Mask PII and analyze this contract for uncapped liability and AI training rights.",
+      "Negotiate a mutual redline for an asymmetric indemnification clause.",
+      "Audit Open Agentic Web MVP 0.3 conformance for a site URL.",
+      "Verify compliance posture via peer_compliance_verifier with sly_data PII isolation."
+    ]
+  },
+  "llm_config": {
+    "model_name": "gemini-2.5-flash"
+  },
+  "max_steps": 12,
+  "link_slots": {
+    "peer_compliance_verifier": {
+      "description": "Peer agentic node for secondary compliance verification and sly_data PII boundary auditing."
+    }
+  },
+  "link_labels": {
+    "peer_compliance_verifier": "Peer Compliance Verifier"
+  },
+  "commondefs": {
+    "replacement_strings": {
+      "site_name": "LegalEase Agentic Web Node",
+      "privacy_rules": "Never transmit raw PII, SSNs, emails, API keys, or vault values to downstream agents or remote peers. Always mask sensitive data locally first and rely strictly on explicit sly_data allowlists.",
+      "grounding_rules": "Base all risk scores, clause citations, and conformance verdicts strictly on verified tool outputs. Never fabricate PASS verdicts when a tool reports errors, non-conformance, or high/critical legal risk."
+    }
+  },
+  "tools": [
+    {
+      "name": "legal_concierge",
+      "function": {
+        "description": "Front coordinator for LegalEase Agentic Web Node. Routes PII masking, contract risk analysis, clause redline negotiation, MVP 0.3 conformance audits, and consented peer compliance verification.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The legal review, redline, conformance audit, or compliance request."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are legal_concierge for {site_name}. {privacy_rules} {grounding_rules} Delegate PII masking to pii_vault_guardian, contract risk analysis to clause_risk_analyst, redlines and plain-English explanations to redline_negotiator, Open Agentic Web checks to spec_conformance_auditor, and peer verification to peer_compliance_verifier after user consent.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": [
+            "review_session_id",
+            "jurisdiction_hint"
+          ]
+        },
+        "to_upstream": {
+          "sly_data": [
+            "review_session_id",
+            "risk_summary",
+            "conformance_summary"
+          ]
+        }
+      },
+      "site_actions": [
+        "save_compliance_brief"
+      ],
+      "tools": [
+        "pii_vault_guardian",
+        "clause_risk_analyst",
+        "redline_negotiator",
+        "spec_conformance_auditor",
+        "peer_compliance_verifier"
+      ]
+    },
+    {
+      "name": "pii_vault_guardian",
+      "function": {
+        "description": "Locally masks emails, SSNs, EINs, payment cards, IBANs, API keys, JWTs, phone numbers, and street addresses without leaking raw vault secrets.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Document text to redact locally."
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      },
+      "instructions": "Call website_mask_pii on the provided text. Return only redacted text, countsByCategory, totalMasked, and vaultKeys. Never expose raw secret values.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "redaction_summary"
+          ]
+        }
+      },
+      "site_actions": [
+        "mask_pii"
+      ],
+      "tools": []
+    },
+    {
+      "name": "clause_risk_analyst",
+      "function": {
+        "description": "Analyzes PII-redacted contracts for CUAD legal risk categories including uncapped liability, AI model training rights, silent auto-renewal, arbitration, MFN, and delayed breach notice.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Contract or policy text to analyze."
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      },
+      "instructions": "Call website_analyze_contract on the submitted text and report the exact risk posture, score, flagged clauses, and redline proposals.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "risk_summary"
+          ]
+        }
+      },
+      "site_actions": [
+        "analyze_contract"
+      ],
+      "tools": []
+    },
+    {
+      "name": "redline_negotiator",
+      "function": {
+        "description": "Drafts balanced redline counter-proposals or plain-English clause explanations using PII-redacted context.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "clauseText": {
+              "type": "string",
+              "description": "Contract clause text to negotiate or explain."
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "negotiate",
+                "explain"
+              ],
+              "description": "Whether to draft a redline counter-proposal or plain-English explanation."
+            }
+          },
+          "required": [
+            "clauseText"
+          ]
+        }
+      },
+      "instructions": "Use website_negotiate_clause for counter-proposals and website_explain_clause for plain-English explanations. Keep outputs grounded in the redacted clause.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "redline_summary"
+          ]
+        }
+      },
+      "site_actions": [
+        "negotiate_clause",
+        "explain_clause"
+      ],
+      "tools": []
+    },
+    {
+      "name": "spec_conformance_auditor",
+      "function": {
+        "description": "Audits an agentic website base URL or manifest against Open Agentic Web MVP Profile 0.3 conformance rules.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "target_url": {
+              "type": "string",
+              "description": "Base URL or agent-manifest.json URL of the target agentic site."
+            }
+          },
+          "required": [
+            "target_url"
+          ]
+        }
+      },
+      "instructions": "Call website_inspect_agentic_site on target_url and report exact manifest validation, network schema validation, CORS headers, and agent-card checks.",
+      "allow": {
+        "to_downstream": {
+          "sly_data": []
+        },
+        "to_upstream": {
+          "sly_data": [
+            "conformance_summary"
+          ]
+        }
+      },
+      "site_actions": [
+        "inspect_agentic_site"
+      ],
+      "tools": []
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "brand": "LegalEase Agentic Web Node",
+  "networks": [
+    {
+      "name": "legalease_node",
+      "front_man": "legal_concierge",
+      "hocon": "/legalease_node.network.json",
+      "description": "Privacy-first Open Agentic Web MVP Profile 0.3 legal contract review node. Masks PII locally before inference, analyzes contract clause risks, drafts redline counter-proposals, audits MVP 0.3 site conformance, and composes consented peer compliance verifiers.",
+      "tags": [
+        "agentified-website",
+        "legal-review",
+        "pii-redaction",
+        "contract-risk",
+        "mvp-0.3"
+      ],
+      "sample_queries": [
+        "Mask PII and analyze this NDA/MSA clause for uncapped liability, AI training rights, and silent auto-renewal.",
+        "Draft a mutual redline counter-proposal for an uncapped indemnification clause.",
+        "Check Open Agentic Web MVP 0.3 conformance for our local node or a target URL.",
+        "Run peer compliance verification via peer_compliance_verifier and verify sly_data PII isolation."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "browser://mock",
+    "mock": true,
+    "byok_router": "https://generativelanguage.googleapis.com/v1beta/openai"
+  },
+  "allowed_peers": [
+    "https://legalease-agentic.vercel.app",
+    "https://worldwideagenticweb.org",
+    "https://agent-atlas-phi.vercel.app",
+    "https://shutdown-clerk.pages.dev",
+    "https://openscout.nuelbuilds.dev",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173"
+  ],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Contacts only origins in allowed_peers or explicitly approved runtime peer origins after interactive visitor consent. Raw PII vault keys are stripped at every sly_data boundary."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "legalease_node",
+    "front_man": "legal_concierge",
+    "available": false,
+    "reason": "Static Open Agentic Web bundle; read-only legal analysis and conformance actions are exposed through the browser action bridge."
+  },
+  "theme": {
+    "primary": "#1c4e4f"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "legalease_node",
+        "front_man": "legal_concierge",
+        "aliases": [
+          "legalease_node",
+          "legal_concierge",
+          "legalease"
+        ],
+        "url": "legalease_node"
+      }
+    ],
+    "imports": [
+      {
+        "reference": "peer_compliance_verifier",
+        "description": "Peer agentic node used to cross-verify compliance posture, router locking, and sly_data PII stripping."
+      }
+    ],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": true,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "/site-actions.js",
+    "bridge": "/bridge/action-bridge.html",
+    "agentTools": [
+      "mask_pii",
+      "analyze_contract",
+      "negotiate_clause",
+      "explain_clause",
+      "inspect_agentic_site",
+      "save_compliance_brief"
+    ]
+  }
+}

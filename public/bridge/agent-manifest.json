@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "legalease_node"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "./bridge-actions.js"
+  }
+}

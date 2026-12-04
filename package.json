@@ -1,0 +1,33 @@
+{
+  "name": "legalease-agentic-web",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "LegalEase — Offline-first private contract, privacy policy, and technical document risk analyzer built with Firebase AI Logic hybrid inference (Gemini Nano on-device + Cloud Gemini fallback) and App Check.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:extension": "tsc --noEmit && vite build --config vite.extension.config.ts && node extension/build-content.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check:lf": "node scripts/check-lf.mjs"
+  },
+  "dependencies": {
+    "firebase": "^13.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  }
+}

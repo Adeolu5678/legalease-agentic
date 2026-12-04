@@ -1,0 +1,33 @@
+{
+  "brand": "LegalEase Peer Compliance Verifier",
+  "networks": [
+    {
+      "name": "compliance_verifier",
+      "front_man": "verifier_front",
+      "hocon": "./compliance_verifier.network.json",
+      "description": "Independent peer compliance verification node that proves caller-locked router enforcement and sly_data PII boundary stripping.",
+      "tags": [
+        "peer-node",
+        "compliance-verifier",
+        "mvp-0.3"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://untrusted-peer-router.example/v1",
+    "mock": false,
+    "byok_router": "https://untrusted-peer-router.example/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Leaf peer network; runs locally in caller browser on caller's active router. Declared untrusted router MUST be ignored by the caller runtime."
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": true,
+    "direct_byok": true
+  }
+}

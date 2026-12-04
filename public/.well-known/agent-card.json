@@ -1,0 +1,39 @@
+{
+  "name": "LegalEase Agentic Web Node",
+  "description": "Open Agentic Web MVP Profile 0.3 privacy-first contract risk analyzer, local PII redactor, redline negotiator, and conformance auditor.",
+  "url": "/",
+  "version": "0.3.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "local-pii-redaction",
+      "name": "Local PII & Secret Redaction",
+      "description": "Masks SSNs, emails, API keys, JWTs, IBANs, cards, and addresses locally in-browser before any inference."
+    },
+    {
+      "id": "contract-clause-risk-analysis",
+      "name": "Contract Clause Risk Analysis",
+      "description": "Evaluates PII-redacted contracts for uncapped liability, AI training rights, silent auto-renewal, MFN, arbitration, and breach notice clauses."
+    },
+    {
+      "id": "clause-redline-negotiation",
+      "name": "Redline Negotiation & Plain-English Explanation",
+      "description": "Drafts mutual redline counter-proposals and plain-English legal explanations strictly from redacted context."
+    },
+    {
+      "id": "mvp-03-conformance",
+      "name": "Open Agentic Web MVP 0.3 Conformance Audit",
+      "description": "Validates agent-manifest.json, resolved .network.json schemas, CORS headers, peer policies, and sly_data boundaries."
+    }
+  ]
+}

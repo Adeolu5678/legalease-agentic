@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "actions": [
+    {
+      "name": "analyze_contract",
+      "description": "Mask private details locally and return a plain-English risk report with highlighted clauses.",
+      "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }
+    },
+    {
+      "name": "negotiate_clause",
+      "description": "Generate a balanced counter-proposal for a specific contract clause.",
+      "input": { "type": "object", "properties": { "clause": { "type": "string" } }, "required": ["clause"] }
+    },
+    {
+      "name": "explain_clause",
+      "description": "Explain any confusing legal sentence or paragraph in plain English.",
+      "input": { "type": "object", "properties": { "selection": { "type": "string" } }, "required": ["selection"] }
+    }
+  ]
+}

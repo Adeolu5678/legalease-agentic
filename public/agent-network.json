@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "name": "LegalEase",
+  "description": "Offline-first, zero-leakage contract and privacy-policy analyzer with local PII masking, 1-click clause negotiation, PDF auto-signing, and Chrome companion.",
+  "url": "https://legalease.nuelbuilds.dev",
+  "runtime": "/runtime.js",
+  "actions": "/actions.json",
+  "byok": {
+    "supported": true,
+    "providers": ["gemini", "openai", "on-device-nano"],
+    "storage": "localStorage"
+  },
+  "agents": [
+    {
+      "id": "legalease-reviewer",
+      "name": "LegalEase Contract Reviewer",
+      "capabilities": ["analyze_contract", "mask_pii", "negotiate_clause", "autosign_pdf"]
+    },
+    {
+      "id": "legalease-companion",
+      "name": "LegalEase Browsing Companion",
+      "capabilities": ["explain_clause", "draft_contract", "autofill_placeholders"]
+    }
+  ]
+}

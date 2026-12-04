@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "networks": {
+    "legalease_node": {
+      "peer_compliance_verifier": "./peers/compliance_verifier"
+    }
+  }
+}

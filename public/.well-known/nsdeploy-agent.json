@@ -1,0 +1,7 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "legalease_node",
+  "front_man": "legal_concierge",
+  "available": false,
+  "reason": "Static Open Agentic Web bundle; read-only legal analysis and conformance actions are exposed through the browser action bridge."
+}
