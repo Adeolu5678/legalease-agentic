@@ -2,7 +2,7 @@
   "version": 1,
   "networks": {
     "legalease_node": {
-      "peer_compliance_verifier": "./peers/compliance_verifier"
+      "peer_compliance_verifier": "https://legalease-agentic.nuelbuilds.dev/peers/compliance_verifier"
     }
   }
 }
