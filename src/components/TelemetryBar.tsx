@@ -189,7 +189,7 @@ export function TelemetryBar({
         </div>
 
         <div className="telemetry-cell">
-          <span className="telemetry-label">Chrome Gemini Nano</span>
+          <span className="telemetry-label">On-Device AI</span>
           <div className="telemetry-value-row">
             <span
               className={`status-dot ${
@@ -232,7 +232,7 @@ export function TelemetryBar({
                   aria-expanded={nanoDrawerOpen}
                   onClick={() => setNanoDrawerOpen((prev) => !prev)}
                 >
-                  {nanoDrawerOpen ? 'Hide Setup Guide' : 'Enable Gemini Nano'}
+                  {nanoDrawerOpen ? 'Hide Setup Guide' : 'Enable Local Browser AI'}
                 </button>
                 <button
                   type="button"
@@ -248,7 +248,7 @@ export function TelemetryBar({
           <p className="telemetry-sub">
             {chromeAvailability === 'available'
               ? 'On-device Prompt API ready for zero-egress triage.'
-              : 'Falls back cleanly to Cloud Gemini or Local Heuristic.'}
+              : 'Falls back cleanly to Cloud Fallback or Local Heuristic.'}
           </p>
         </div>
 
@@ -334,11 +334,11 @@ export function TelemetryBar({
         <div
           className="nano-setup-drawer"
           role="region"
-          aria-label="Chrome Gemini Nano 30-second setup guide"
+          aria-label="On-Device AI 30-second setup guide"
         >
           <div className="nano-setup-head">
             <div>
-              <strong>Enable On-Device Chrome Gemini Nano (30s Setup)</strong>
+              <strong>Enable Local Browser AI (30s Setup)</strong>
               <p className="muted-sm">
                 Paste each flag into Chrome 138+ (Desktop), relaunch Chrome,
                 then click <strong>Re-probe Nano</strong> without reloading.

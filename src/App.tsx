@@ -779,8 +779,8 @@ export function App() {
     } catch (err) {
       setErrorMessage(
         err instanceof Error
-          ? `Failed to initialize on-device Gemini Nano: ${err.message}`
-          : 'Failed to initialize on-device Gemini Nano.'
+          ? `Failed to initialize on-device Local Browser AI: ${err.message}`
+          : 'Failed to initialize on-device Local Browser AI.'
       );
     } finally {
       setDownloadProgress(null);
@@ -2079,7 +2079,7 @@ export function App() {
             </div>
 
             <p className="trust-footer">
-              Personal details stay on your device · Powered by Gemini Nano &amp; Firebase AI Logic · Works offline
+              Personal details stay on your device · Powered by On-Device AI &amp; Cloud Fallback · Works offline
             </p>
           </section>
         ) : (

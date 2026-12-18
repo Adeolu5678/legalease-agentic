@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OpenAgenticEngine } from "../src/agentic/engine";
 import { createLegalEaseSiteActions } from "../src/agentic/legalActions";
+import { LlmClient } from "../src/agentic/llm";
 
 const PUBLIC_DIR = resolve(process.cwd(), "public");
 const ORIGIN = "http://127.0.0.1:5173";
@@ -345,5 +346,39 @@ describe("OpenAgenticEngine hardened runtime & LegalEase real actions (offline)"
     expect(result.conforming).toBe(true);
     expect(result.hasAgentCard).toBe(true);
     expect(result.checks.every((c) => c.passed)).toBe(true);
+  });
+
+  it("retries HTTP 429 with backoff and succeeds on subsequent 200 OK", async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: "Rate limit, try again in 0.01s" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "0.01" },
+        });
+      }
+      return makeJsonResponse({
+        model: "test-model",
+        choices: [{ message: { content: "Retry succeeded", tool_calls: [] } }],
+      });
+    };
+
+    const client = new LlmClient({
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-test-key",
+      fetchImpl: mockFetch,
+    });
+
+    const result = await client.complete({
+      agentName: "test_agent",
+      model: "test-model",
+      messages: [{ role: "user", content: "Hello" }],
+      tools: [],
+    });
+
+    expect(calls).toBe(2);
+    expect(result.content).toBe("Retry succeeded");
+    expect(result.modelUsed).toBe("test-model");
   });
 });

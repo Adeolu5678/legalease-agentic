@@ -91,6 +91,45 @@ function extractEmbeddedPayload(content: string): Record<string, unknown> | null
   return null;
 }
 
+function parseRetryDelayMs(response: Response, errorText: string): number {
+  const retryAfter = response.headers?.get?.("Retry-After");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(15000, Math.max(0, Math.ceil(seconds * 1000)));
+    }
+    const dateMs = Date.parse(retryAfter);
+    if (Number.isFinite(dateMs)) {
+      return Math.min(15000, Math.max(0, dateMs - Date.now()));
+    }
+  }
+  const match = errorText.match(/try again in ([0-9.]+)s/i);
+  if (match) {
+    const seconds = Number(match[1]);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(15000, Math.max(0, Math.ceil(seconds * 1000)));
+    }
+  }
+  return 3000;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class LlmClient {
   readonly baseUrl: string;
   readonly mock: boolean;
@@ -150,29 +189,39 @@ export class LlmClient {
       body.tool_choice = "auto";
     }
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: input.signal,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        redactSecretFromString(`LLM network error calling ${endpoint}: ${msg}`, this.apiKey)
-      );
-    }
+    let response!: Response;
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      try {
+        response = await this.fetchImpl(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: input.signal,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          redactSecretFromString(`LLM network error calling ${endpoint}: ${msg}`, this.apiKey)
+        );
+      }
 
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(
-        redactSecretFromString(
-          `LLM HTTP ${response.status} from ${this.baseUrl}: ${text.slice(0, 280)}`,
-          this.apiKey
-        )
-      );
+      if (response.status === 429 && attempt < 2) {
+        const text = await response.text().catch(() => "");
+        const delayMs = parseRetryDelayMs(response, text);
+        await sleepWithAbort(delayMs, input.signal);
+        continue;
+      }
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(
+          redactSecretFromString(
+            `LLM HTTP ${response.status} from ${this.baseUrl}: ${text.slice(0, 280)}`,
+            this.apiKey
+          )
+        );
+      }
+      break;
     }
 
     const data = (await response.json()) as {
